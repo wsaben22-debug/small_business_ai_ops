@@ -138,3 +138,99 @@ class KeywordIndex:
             SearchResult(chunk=self.chunks[i], rank=rank, score=round(s, 3))
             for rank, (s, i) in enumerate(scored[:top_k], start=1)
         ]
+
+
+# ──────────────────────────────────────────────
+# RAG 第三步：語意搜尋 + 混合搜尋（PDF 04）
+# ──────────────────────────────────────────────
+
+
+def cosine_similarity(a, b):
+    """
+    算兩個向量「方向」有多像：1 = 完全同方向（意思很像），0 = 無關。
+
+    比喻：兩支手電筒，照的方向越接近，分數越高；手電筒長短（向量長度）不重要。
+    """
+
+    dot = sum(x * y for x, y in zip(a, b))
+    norm_a = math.sqrt(sum(x * x for x in a))
+    norm_b = math.sqrt(sum(y * y for y in b))
+    if norm_a == 0 or norm_b == 0:
+        return 0.0
+    return dot / (norm_a * norm_b)
+
+
+class SemanticIndex:
+    """
+    語意搜尋索引：每一塊先轉成向量存起來，問題來了再轉成向量，比誰最像。
+
+    embedder：任何有 embed_documents(texts) 和 embed_query(text) 的物件。
+        正式用 GeminiEmbedder；測試用假的 embedder，不用呼叫 API。
+    """
+
+    def __init__(self, chunks, embedder):
+        self.chunks = list(chunks)
+        self.embedder = embedder
+        # 建索引：和關鍵字搜尋一樣，用「出處標題 + 內文」轉向量
+        self.vectors = embedder.embed_documents(
+            [chunk.to_context_text() for chunk in self.chunks]
+        )
+
+    def search(self, query, top_k=3):
+        query_vector = self.embedder.embed_query(query)
+        scored = [
+            (cosine_similarity(query_vector, vector), i)
+            for i, vector in enumerate(self.vectors)
+        ]
+        scored.sort(key=lambda pair: (-pair[0], pair[1]))
+
+        # 語意搜尋每一塊都有分數（只是高低不同），所以一定回傳 top_k 塊
+        return [
+            SearchResult(chunk=self.chunks[i], rank=rank, score=round(s, 3))
+            for rank, (s, i) in enumerate(scored[:top_k], start=1)
+        ]
+
+
+def reciprocal_rank_fusion(result_lists, top_k=3, k=60):
+    """
+    RRF：把好幾份排行榜合成一份。（PDF 02 第 11–12 頁）
+
+    每一塊在每份榜上拿 1 / (k + 名次) 分，全部加起來，總分高的排前面。
+    比喻：賽車積分制，看「名次」給分，不看各場比賽的原始成績，
+    因為 BM25 分數（例如 8.2）和相似度（例如 0.71）單位不同，不能直接相加。
+    """
+
+    points = {}
+    chunks = {}
+
+    for results in result_lists:
+        for r in results:
+            chunk_id = r.chunk.chunk_id
+            points[chunk_id] = points.get(chunk_id, 0) + 1 / (k + r.rank)
+            chunks[chunk_id] = r.chunk
+
+    ranking = sorted(points.items(), key=lambda pair: -pair[1])
+
+    return [
+        SearchResult(chunk=chunks[chunk_id], rank=rank, score=round(total, 4))
+        for rank, (chunk_id, total) in enumerate(ranking[:top_k], start=1)
+    ]
+
+
+class HybridSearch:
+    """
+    混合搜尋：關鍵字搜尋和語意搜尋各跑一次，再用 RRF 合併。
+
+    candidates：兩邊各拿前幾名來合併。拿多一點，才不會漏掉
+        「一邊排第 6、另一邊排第 2」這種兩邊都覺得還不錯的塊。
+    """
+
+    def __init__(self, keyword_index, semantic_index, candidates=10):
+        self.keyword_index = keyword_index
+        self.semantic_index = semantic_index
+        self.candidates = candidates
+
+    def search(self, query, top_k=3):
+        keyword_results = self.keyword_index.search(query, top_k=self.candidates)
+        semantic_results = self.semantic_index.search(query, top_k=self.candidates)
+        return reciprocal_rank_fusion([keyword_results, semantic_results], top_k=top_k)

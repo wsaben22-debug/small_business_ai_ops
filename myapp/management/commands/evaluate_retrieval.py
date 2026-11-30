@@ -2,12 +2,16 @@
 用評估集替「找資料」打分數。
 
 執行方式：
-    python manage.py evaluate_retrieval
+    python manage.py evaluate_retrieval                     # 關鍵字搜尋（不用 API）
+    python manage.py evaluate_retrieval --method semantic   # 語意搜尋（要 GEMINI_API_KEY）
+    python manage.py evaluate_retrieval --method hybrid     # 混合搜尋（要 GEMINI_API_KEY）
+    python manage.py evaluate_retrieval --method compare    # 三種一起比，印成一張表
     python manage.py evaluate_retrieval --top-k 5
 """
 
 from django.core.management.base import BaseCommand
 
+from myapp.embedding_service import GeminiEmbedder
 from myapp.knowledge_service import load_knowledge_chunks
 from myapp.retrieval_evaluation import (
     evaluate,
@@ -15,23 +19,54 @@ from myapp.retrieval_evaluation import (
     load_questions,
     mean_reciprocal_rank,
 )
-from myapp.retrieval_service import KeywordIndex
+from myapp.retrieval_service import HybridSearch, KeywordIndex, SemanticIndex
+
+
+METHOD_NAMES = {"keyword": "關鍵字", "semantic": "語意", "hybrid": "混合"}
 
 
 class Command(BaseCommand):
 
-    help = "用評估集計算關鍵字搜尋的命中率與 MRR"
+    help = "用評估集計算搜尋的命中率與 MRR"
 
     def add_arguments(self, parser):
         parser.add_argument("--top-k", type=int, default=3, help="前幾名算命中")
+        parser.add_argument(
+            "--method",
+            choices=["keyword", "semantic", "hybrid", "compare"],
+            default="keyword",
+            help="要評估哪一種搜尋",
+        )
+
+    def build_searches(self, methods):
+        """只建立需要的索引：只跑關鍵字時，完全不碰 Gemini。"""
+
+        chunks = load_knowledge_chunks()
+        keyword = KeywordIndex(chunks)
+        searches = {"keyword": keyword.search}
+
+        if "semantic" in methods or "hybrid" in methods:
+            semantic = SemanticIndex(chunks, GeminiEmbedder())
+            searches["semantic"] = semantic.search
+            searches["hybrid"] = HybridSearch(keyword, semantic).search
+
+        return {m: searches[m] for m in methods}
 
     def handle(self, *args, **options):
         top_k = options["top_k"]
+        method = options["method"]
+        methods = ["keyword", "semantic", "hybrid"] if method == "compare" else [method]
 
-        index = KeywordIndex(load_knowledge_chunks())
         questions = load_questions()
-        results = evaluate(index.search, questions)
+        searches = self.build_searches(methods)
+        all_results = {m: evaluate(searches[m], questions) for m in methods}
 
+        if method == "compare":
+            self.print_comparison(all_results, top_k)
+        else:
+            self.print_details(all_results[method], top_k, METHOD_NAMES[method])
+
+    def print_details(self, results, top_k, name):
         # 每一題：✓ 命中、✗ 沒命中，並印出正確那塊排第幾名
         for r in results:
             mark = "✓" if r.hit(top_k) else "✗"
@@ -50,6 +85,33 @@ class Command(BaseCommand):
             self.stdout.write(f"{style}：{hits}/{len(group)} 題命中")
 
         self.stdout.write(self.style.SUCCESS(
-            f"Hit Rate@{top_k} = {hit_rate(results, top_k):.1%}　"
+            f"【{name}】Hit Rate@{top_k} = {hit_rate(results, top_k):.1%}　"
             f"MRR = {mean_reciprocal_rank(results):.3f}　（共 {len(results)} 題）"
         ))
+
+    def print_comparison(self, all_results, top_k):
+        styles = sorted({r.style for r in next(iter(all_results.values()))})
+
+        header = f"{'方法':<6}Hit@{top_k}   MRR    " + "  ".join(styles)
+        self.stdout.write(header)
+        for method, results in all_results.items():
+            by_style = []
+            for style in styles:
+                group = [r for r in results if r.style == style]
+                by_style.append(f"{sum(r.hit(top_k) for r in group)}/{len(group)}")
+            self.stdout.write(
+                f"{METHOD_NAMES[method]:<6}{hit_rate(results, top_k):6.1%}  "
+                f"{mean_reciprocal_rank(results):.3f}  " + "  ".join(by_style)
+            )
+
+        # 列出「三種方法結果不一樣」的題目，最值得看
+        self.stdout.write("\n三種方法表現不同的題目：")
+        ids = [r.question_id for r in next(iter(all_results.values()))]
+        for index, question_id in enumerate(ids):
+            marks = {m: all_results[m][index].hit(top_k) for m in all_results}
+            if len(set(marks.values())) > 1:
+                question = all_results["keyword"][index].question
+                detail = "　".join(
+                    f"{METHOD_NAMES[m]}{'✓' if ok else '✗'}" for m, ok in marks.items()
+                )
+                self.stdout.write(f"  [{question_id}] {question}　{detail}")
