@@ -117,4 +117,4 @@ class GeminiEmbedder:
         return self.embed(texts, task_type="RETRIEVAL_DOCUMENT")
 
     def embed_query(self, text):
-        return self.embed([text], task_type="RETRIEVAL_DOCUMENT")[0]
+        return self.embed([text], task_type="RETRIEVAL_QUERY")[0]

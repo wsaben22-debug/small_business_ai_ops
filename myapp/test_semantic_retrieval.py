@@ -126,3 +126,28 @@ class EmbeddingCacheTests(SimpleTestCase):
         doc = EmbeddingCache.make_key("m", 768, "RETRIEVAL_DOCUMENT", "你好")
         query = EmbeddingCache.make_key("m", 768, "RETRIEVAL_QUERY", "你好")
         self.assertNotEqual(doc, query)
+
+
+class GeminiTaskTypeTests(SimpleTestCase):
+    """PDF 02 的規則：文件用「文件」用途、問題用「查詢」用途。這個測試防止兩邊設成一樣。"""
+
+    def make_embedder(self):
+        embedder = GeminiEmbedder(cache=EmbeddingCache(Path(tempfile.mkdtemp()) / "c.json"))
+        embedder.used_task_types = []
+
+        def fake_embed(texts, task_type):
+            embedder.used_task_types.append(task_type)
+            return [[1.0] for _ in texts]
+
+        embedder.embed = fake_embed
+        return embedder
+
+    def test_documents_use_retrieval_document(self):
+        embedder = self.make_embedder()
+        embedder.embed_documents(["退款時程"])
+        self.assertEqual(embedder.used_task_types, ["RETRIEVAL_DOCUMENT"])
+
+    def test_query_uses_retrieval_query(self):
+        embedder = self.make_embedder()
+        embedder.embed_query("錢什麼時候回來")
+        self.assertEqual(embedder.used_task_types, ["RETRIEVAL_QUERY"])
