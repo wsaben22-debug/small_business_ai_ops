@@ -151,3 +151,86 @@ class GeminiTaskTypeTests(SimpleTestCase):
         embedder = self.make_embedder()
         embedder.embed_query("錢什麼時候回來")
         self.assertEqual(embedder.used_task_types, ["RETRIEVAL_QUERY"])
+
+
+# ──────────────────────────────────────────────
+# PDF 05：重新排序與拒答
+# ──────────────────────────────────────────────
+
+from .rerank_service import (  # noqa: E402
+    GeminiReranker,
+    RefusalGate,
+    RerankSearch,
+    build_rerank_prompt,
+    clean_ranking,
+    refusal_counts,
+)
+
+
+class FakeReranker(GeminiReranker):
+    """假的 Gemini：照我們指定的名次回答，並記錄被問了幾次。"""
+
+    def __init__(self, answer):
+        super().__init__(cache=EmbeddingCache(Path(tempfile.mkdtemp()) / "r.json"))
+        self.answer = answer
+        self.calls = 0
+
+    def ask_model(self, prompt):
+        self.calls += 1
+        return self.answer
+
+
+class CleanRankingTests(SimpleTestCase):
+
+    def test_drops_out_of_range_and_duplicates_then_fills_missing(self):
+        self.assertEqual(clean_ranking([3, 3, 9, 1], count=4), [3, 1, 2, 4])
+
+
+class RerankTests(SimpleTestCase):
+
+    def candidates(self):
+        return [
+            SearchResult(chunk=chunk, rank=rank, score=0)
+            for rank, chunk in enumerate(CHUNKS, start=1)
+        ]
+
+    def test_follows_model_ranking(self):
+        reranker = FakeReranker(answer=[2, 1])
+        results = reranker.rerank("箱子少一件", self.candidates(), top_k=2)
+        self.assertEqual([r.chunk.chunk_id for r in results], ["missing#3", "refund#4"])
+
+    def test_same_question_uses_cache(self):
+        reranker = FakeReranker(answer=[2, 1])
+        reranker.rerank("箱子少一件", self.candidates())
+        reranker.rerank("箱子少一件", self.candidates())
+        self.assertEqual(reranker.calls, 1)
+
+    def test_prompt_contains_question_and_numbered_candidates(self):
+        prompt = build_rerank_prompt("箱子少一件", self.candidates())
+        self.assertIn("顧客問題：箱子少一件", prompt)
+        self.assertIn("[2] 【測試 > 缺件處理】", prompt)
+
+    def test_rerank_search_takes_candidates_from_base_search(self):
+        base = lambda query, top_k: self.candidates()[:top_k]
+        search = RerankSearch(base, FakeReranker(answer=[2, 1]), candidates=10)
+        self.assertEqual(search.search("箱子少一件", top_k=1)[0].chunk.chunk_id, "missing#3")
+
+
+class RefusalTests(SimpleTestCase):
+
+    def test_low_similarity_is_refused(self):
+        gate = RefusalGate(SemanticIndex(CHUNKS, FakeEmbedder()), min_similarity=0.5)
+        refuse, score = gate.check("今天天氣如何")
+        self.assertTrue(refuse)
+        self.assertEqual(score, 0.0)
+
+    def test_high_similarity_is_answered(self):
+        gate = RefusalGate(SemanticIndex(CHUNKS, FakeEmbedder()), min_similarity=0.5)
+        refuse, _ = gate.check("錢什麼時候回來")
+        self.assertFalse(refuse)
+
+    def test_refusal_counts_trade_off(self):
+        answerable = [0.9, 0.7, 0.6]
+        unanswerable = [0.65, 0.4]
+        self.assertEqual(refusal_counts(answerable, unanswerable, 0.5), (0, 1))
+        self.assertEqual(refusal_counts(answerable, unanswerable, 0.68), (1, 0))

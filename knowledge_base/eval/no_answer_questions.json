@@ -1,0 +1,12 @@
+[
+  {"id": "n01", "question": "你們有賣手機殼嗎？", "style": "無關"},
+  {"id": "n02", "question": "可以用 LINE Pay 付款嗎？", "style": "無關"},
+  {"id": "n03", "question": "門市營業時間是幾點到幾點？", "style": "無關"},
+  {"id": "n04", "question": "會員點數怎麼兌換？", "style": "無關"},
+  {"id": "n05", "question": "可以開統一編號的發票嗎？", "style": "無關"},
+  {"id": "n06", "question": "有沒有寄送到國外？", "style": "相近"},
+  {"id": "n07", "question": "商品保固期多久？", "style": "相近"},
+  {"id": "n08", "question": "可以分期付款嗎？", "style": "無關"},
+  {"id": "n09", "question": "你們的客服電話是多少？", "style": "無關"},
+  {"id": "n10", "question": "下單後可以改成貨到付款嗎？", "style": "相近"}
+]

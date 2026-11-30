@@ -20,3 +20,4 @@
 | `policies/damaged_missing_policy.md` | 商品損壞、缺件處理 | damaged / missing |
 | `policies/compensation_policy.md` | 補償原則與授權層級 | requested_action=compensation |
 | `policies/customer_service_faq.md` | 常見問題與回覆語氣 | other / info |
+| `policies/return_reason_codes.md` | 退貨與物流原因代碼（R01–R99、L01–L03） | 登記案件時使用 |
