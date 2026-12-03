@@ -234,3 +234,35 @@ class RefusalTests(SimpleTestCase):
         unanswerable = [0.65, 0.4]
         self.assertEqual(refusal_counts(answerable, unanswerable, 0.5), (0, 1))
         self.assertEqual(refusal_counts(answerable, unanswerable, 0.68), (1, 0))
+
+
+class RetryTests(SimpleTestCase):
+
+    class FlakyReranker(FakeReranker):
+        """前幾次假裝 Gemini 出錯，之後才回答。"""
+
+        def __init__(self, error_code, failures):
+            super().__init__(answer=[1])
+            self.error_code = error_code
+            self.failures = failures
+
+        def ask_model(self, prompt):
+            self.calls += 1
+            if self.calls <= self.failures:
+                error = Exception("暫時無法回應")
+                error.code = self.error_code
+                raise error
+            return self.answer
+
+    def test_busy_model_503_is_retried(self):
+        reranker = self.FlakyReranker(error_code=503, failures=2)
+        reranker.wait_seconds = 0
+        self.assertEqual(reranker.ask_with_retry("p"), [1])
+        self.assertEqual(reranker.calls, 3)
+
+    def test_other_errors_are_not_retried(self):
+        reranker = self.FlakyReranker(error_code=400, failures=1)
+        reranker.wait_seconds = 0
+        with self.assertRaises(Exception):
+            reranker.ask_with_retry("p")
+        self.assertEqual(reranker.calls, 1)

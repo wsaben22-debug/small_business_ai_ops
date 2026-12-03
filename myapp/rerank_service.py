@@ -79,7 +79,7 @@ def clean_ranking(ranking, count):
 class GeminiReranker:
     """用 Gemini 替候選重新排名次，結果存快取，同樣的問題和候選不會問第二次。"""
 
-    def __init__(self, model=DEFAULT_RERANK_MODEL, cache=None, retries=3, wait_seconds=20):
+    def __init__(self, model=DEFAULT_RERANK_MODEL, cache=None, retries=4, wait_seconds=15):
         self.model = model
         self.cache = cache if cache is not None else EmbeddingCache(DEFAULT_RERANK_CACHE_PATH)
         self.retries = retries
@@ -102,15 +102,23 @@ class GeminiReranker:
         )
         return RerankOutput.model_validate_json(response.text).ranking
 
+    # 這些錯誤是「Gemini 那邊暫時有狀況」，等一下再試通常就好了：
+    #   429 = 問太多次（免費額度每分鐘有上限）
+    #   500 = Gemini 內部錯誤
+    #   503 = 模型太忙（high demand）
+    TEMPORARY_ERRORS = {429, 500, 503}
+
     def ask_with_retry(self, prompt):
-        # 免費額度每分鐘次數有限，遇到 429（太多次）就等一下再試
         for attempt in range(1, self.retries + 1):
             try:
                 return self.ask_model(prompt)
             except Exception as exc:
-                if getattr(exc, "code", None) != 429 or attempt == self.retries:
+                if getattr(exc, "code", None) not in self.TEMPORARY_ERRORS or attempt == self.retries:
                     raise
-                time.sleep(self.wait_seconds)
+                # 每次多等一倍：15、30、60 秒（叫做「指數退避」exponential backoff）
+                wait = self.wait_seconds * 2 ** (attempt - 1)
+                print(f"  Gemini 暫時無法回應（{exc.code}），{wait} 秒後重試……")
+                time.sleep(wait)
 
     def rerank(self, query, results, top_k=3):
         if not results:
