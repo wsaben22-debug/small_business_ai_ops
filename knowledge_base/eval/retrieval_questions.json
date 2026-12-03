@@ -38,5 +38,11 @@
   {"id": "q37", "question": "補償 250 元需要誰同意？", "expected": ["compensation_policy.md#3"], "style": "數字"},
   {"id": "q38", "question": "２９９９元的訂單退款需要主管確認嗎？", "expected": ["refund_policy.md#5"], "style": "數字"},
   {"id": "q39", "question": "商品壞掉，訂單是 4,500 元，要怎麼處理？", "expected": ["damaged_missing_policy.md#4", "damaged_missing_policy.md#2"], "style": "數字"},
-  {"id": "q40", "question": "物流 4 天沒有動靜要怎麼辦？", "expected": ["delivery_policy.md#2"], "style": "數字"}
+  {"id": "q40", "question": "物流 4 天沒有動靜要怎麼辦？", "expected": ["delivery_policy.md#2"], "style": "數字"},
+  {"id": "q41", "question": "R06 是什麼意思？", "expected": ["return_reason_codes.md#3"], "style": "代碼"},
+  {"id": "q42", "question": "代碼 L02 要怎麼處理？", "expected": ["return_reason_codes.md#4"], "style": "代碼"},
+  {"id": "q43", "question": "R03 的案件要優先換貨還是退款？", "expected": ["return_reason_codes.md#2"], "style": "代碼"},
+  {"id": "q44", "question": "找不到適合的原因代碼時該選哪一個？", "expected": ["return_reason_codes.md#1", "return_reason_codes.md#3"], "style": "代碼"},
+  {"id": "q45", "question": "R04 要比對什麼紀錄？", "expected": ["return_reason_codes.md#2"], "style": "代碼"},
+  {"id": "q46", "question": "L03 是什麼狀況？", "expected": ["return_reason_codes.md#4"], "style": "代碼"}
 ]

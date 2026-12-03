@@ -24,3 +24,4 @@ demo_video/timeline_*.txt
 db_demo_recording*.sqlite3
 # 語意搜尋的向量快取（每台電腦自己產生）
 knowledge_base/.embedding_cache.json
+knowledge_base/.rerank_cache.json

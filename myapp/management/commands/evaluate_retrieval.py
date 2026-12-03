@@ -5,7 +5,8 @@
     python manage.py evaluate_retrieval                     # 關鍵字搜尋（不用 API）
     python manage.py evaluate_retrieval --method semantic   # 語意搜尋（要 GEMINI_API_KEY）
     python manage.py evaluate_retrieval --method hybrid     # 混合搜尋（要 GEMINI_API_KEY）
-    python manage.py evaluate_retrieval --method compare    # 三種一起比，印成一張表
+    python manage.py evaluate_retrieval --method rerank     # 混合 + Gemini 重新排序（要 GEMINI_API_KEY）
+    python manage.py evaluate_retrieval --method compare    # 四種一起比，印成一張表
     python manage.py evaluate_retrieval --top-k 5
 """
 
@@ -19,10 +20,12 @@ from myapp.retrieval_evaluation import (
     load_questions,
     mean_reciprocal_rank,
 )
+from myapp.rerank_service import GeminiReranker, RerankSearch
 from myapp.retrieval_service import HybridSearch, KeywordIndex, SemanticIndex
 
 
-METHOD_NAMES = {"keyword": "關鍵字", "semantic": "語意", "hybrid": "混合"}
+METHOD_NAMES = {"keyword": "關鍵字", "semantic": "語意", "hybrid": "混合", "rerank": "混合+重排"}
+ALL_METHODS = ["keyword", "semantic", "hybrid", "rerank"]
 
 
 class Command(BaseCommand):
@@ -33,7 +36,7 @@ class Command(BaseCommand):
         parser.add_argument("--top-k", type=int, default=3, help="前幾名算命中")
         parser.add_argument(
             "--method",
-            choices=["keyword", "semantic", "hybrid", "compare"],
+            choices=ALL_METHODS + ["compare"],
             default="keyword",
             help="要評估哪一種搜尋",
         )
@@ -45,17 +48,19 @@ class Command(BaseCommand):
         keyword = KeywordIndex(chunks)
         searches = {"keyword": keyword.search}
 
-        if "semantic" in methods or "hybrid" in methods:
+        if set(methods) & {"semantic", "hybrid", "rerank"}:
             semantic = SemanticIndex(chunks, GeminiEmbedder())
             searches["semantic"] = semantic.search
             searches["hybrid"] = HybridSearch(keyword, semantic).search
+            # 初選用混合搜尋拿 10 塊，複選交給 Gemini 重新排序
+            searches["rerank"] = RerankSearch(searches["hybrid"], GeminiReranker()).search
 
         return {m: searches[m] for m in methods}
 
     def handle(self, *args, **options):
         top_k = options["top_k"]
         method = options["method"]
-        methods = ["keyword", "semantic", "hybrid"] if method == "compare" else [method]
+        methods = ALL_METHODS if method == "compare" else [method]
 
         questions = load_questions()
         searches = self.build_searches(methods)
@@ -104,8 +109,8 @@ class Command(BaseCommand):
                 f"{mean_reciprocal_rank(results):.3f}  " + "  ".join(by_style)
             )
 
-        # 列出「三種方法結果不一樣」的題目，最值得看
-        self.stdout.write("\n三種方法表現不同的題目：")
+        # 列出「各方法結果不一樣」的題目，最值得看
+        self.stdout.write("\n各方法表現不同的題目：")
         ids = [r.question_id for r in next(iter(all_results.values()))]
         for index, question_id in enumerate(ids):
             marks = {m: all_results[m][index].hit(top_k) for m in all_results}
