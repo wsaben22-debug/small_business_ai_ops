@@ -27,7 +27,13 @@ from .embedding_service import EmbeddingCache
 from .retrieval_service import SearchResult
 
 
-DEFAULT_RERANK_MODEL = "gemini-3.5-flash-lite"
+# 依序嘗試的模型：第一個太忙或不存在，就換下一個。
+# 想自己指定，可在 .env 加一行：GEMINI_RERANK_MODELS=模型A,模型B
+DEFAULT_RERANK_MODELS = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-2.5-flash"]
+
+
+class RerankUnavailable(Exception):
+    """所有模型都暫時無法使用（忙碌或不存在）。"""
 
 # 和向量快取一樣，存在本機、不上傳 GitHub
 DEFAULT_RERANK_CACHE_PATH = Path(settings.BASE_DIR) / "knowledge_base" / ".rerank_cache.json"
@@ -79,13 +85,14 @@ def clean_ranking(ranking, count):
 class GeminiReranker:
     """用 Gemini 替候選重新排名次，結果存快取，同樣的問題和候選不會問第二次。"""
 
-    def __init__(self, model=DEFAULT_RERANK_MODEL, cache=None, retries=4, wait_seconds=15):
-        self.model = model
+    def __init__(self, models=None, cache=None, retries=3, wait_seconds=10):
+        env_models = os.getenv("GEMINI_RERANK_MODELS", "")
+        self.models = models or [m.strip() for m in env_models.split(",") if m.strip()] or DEFAULT_RERANK_MODELS
         self.cache = cache if cache is not None else EmbeddingCache(DEFAULT_RERANK_CACHE_PATH)
         self.retries = retries
         self.wait_seconds = wait_seconds
 
-    def ask_model(self, prompt):
+    def ask_model(self, prompt, model):
         """真的呼叫 Gemini。測試時會換成假的，不用網路。"""
 
         from google import genai
@@ -93,7 +100,7 @@ class GeminiReranker:
 
         client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
         response = client.models.generate_content(
-            model=self.model,
+            model=model,
             contents=prompt,
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
@@ -107,25 +114,43 @@ class GeminiReranker:
     #   500 = Gemini 內部錯誤
     #   503 = 模型太忙（high demand）
     TEMPORARY_ERRORS = {429, 500, 503}
+    MODEL_NOT_FOUND = 404
 
     def ask_with_retry(self, prompt):
-        for attempt in range(1, self.retries + 1):
-            try:
-                return self.ask_model(prompt)
-            except Exception as exc:
-                if getattr(exc, "code", None) not in self.TEMPORARY_ERRORS or attempt == self.retries:
-                    raise
-                # 每次多等一倍：15、30、60 秒（叫做「指數退避」exponential backoff）
-                wait = self.wait_seconds * 2 ** (attempt - 1)
-                print(f"  Gemini 暫時無法回應（{exc.code}），{wait} 秒後重試……")
-                time.sleep(wait)
+        """
+        比喻：打電話給第一家店，忙線就等一下再打；打了幾次都忙線，就換第二家店。
+
+        - 暫時的錯誤（429、500、503）：同一個模型等一下再試，最多 retries 次（等 10、20 秒）
+        - 還是不行，或模型不存在（404）：換清單上的下一個模型
+        - 其他錯誤（例如金鑰錯誤）：直接停下來，因為換模型也不會好
+        """
+
+        for model in self.models:
+            for attempt in range(1, self.retries + 1):
+                try:
+                    return self.ask_model(prompt, model)
+                except Exception as exc:
+                    code = getattr(exc, "code", None)
+                    if code == self.MODEL_NOT_FOUND:
+                        print(f"  找不到模型 {model}，換下一個……")
+                        break
+                    if code not in self.TEMPORARY_ERRORS:
+                        raise
+                    if attempt == self.retries:
+                        print(f"  {model} 一直很忙（{code}），換下一個模型……")
+                        break
+                    wait = self.wait_seconds * 2 ** (attempt - 1)
+                    print(f"  {model} 暫時無法回應（{code}），{wait} 秒後重試……")
+                    time.sleep(wait)
+
+        raise RerankUnavailable("所有重新排序模型都暫時無法使用")
 
     def rerank(self, query, results, top_k=3):
         if not results:
             return []
 
         ids = "|".join(r.chunk.chunk_id for r in results)
-        key = hashlib.sha256(f"{self.model}|{query}|{ids}".encode("utf-8")).hexdigest()
+        key = hashlib.sha256(f"rerank-v1|{query}|{ids}".encode("utf-8")).hexdigest()
 
         ranking = self.cache.get(key)
         if ranking is None:
@@ -140,16 +165,30 @@ class GeminiReranker:
 
 
 class RerankSearch:
-    """初選（任何一種搜尋）拿 10 塊候選 → 複選（Rerank）排出前 top_k 名。"""
+    """
+    初選（任何一種搜尋）拿 10 塊候選 → 複選（Rerank）排出前 top_k 名。
+
+    重新排序失敗時（模型都很忙、或回答格式壞掉），不讓整個系統停下來：
+    改用初選的順序，並記下是哪些問題，最後告訴使用者。
+    這叫「降級 graceful degradation」：功能變差一點，但不會整個壞掉。
+    """
 
     def __init__(self, base_search, reranker, candidates=10):
         self.base_search = base_search
         self.reranker = reranker
         self.candidates = candidates
+        self.fallback_queries = []
 
     def search(self, query, top_k=3):
         candidates = self.base_search(query, self.candidates)
-        return self.reranker.rerank(query, candidates, top_k=top_k)
+        try:
+            return self.reranker.rerank(query, candidates, top_k=top_k)
+        except (RerankUnavailable, ValueError):
+            self.fallback_queries.append(query)
+            return [
+                SearchResult(chunk=r.chunk, rank=rank, score=r.score)
+                for rank, r in enumerate(candidates[:top_k], start=1)
+            ]
 
 
 class RefusalGate:

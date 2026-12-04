@@ -53,7 +53,8 @@ class Command(BaseCommand):
             searches["semantic"] = semantic.search
             searches["hybrid"] = HybridSearch(keyword, semantic).search
             # 初選用混合搜尋拿 10 塊，複選交給 Gemini 重新排序
-            searches["rerank"] = RerankSearch(searches["hybrid"], GeminiReranker()).search
+            self.rerank_search = RerankSearch(searches["hybrid"], GeminiReranker())
+            searches["rerank"] = self.rerank_search.search
 
         return {m: searches[m] for m in methods}
 
@@ -70,6 +71,16 @@ class Command(BaseCommand):
             self.print_comparison(all_results, top_k)
         else:
             self.print_details(all_results[method], top_k, METHOD_NAMES[method])
+
+        # 重新排序有失敗、改用混合結果的題目，一定要說出來，不然分數會誤導人
+        failed = getattr(self, "rerank_search", None)
+        if "rerank" in methods and failed and failed.fallback_queries:
+            self.stdout.write(self.style.WARNING(
+                f"\n注意：有 {len(failed.fallback_queries)} 題重新排序失敗，"
+                "那幾題改用混合搜尋的結果，所以「混合+重排」的分數不準。晚點再跑一次即可（成功的題目已存快取）："
+            ))
+            for query in failed.fallback_queries:
+                self.stdout.write(f"  {query}")
 
     def print_details(self, results, top_k, name):
         # 每一題：✓ 命中、✗ 沒命中，並印出正確那塊排第幾名
