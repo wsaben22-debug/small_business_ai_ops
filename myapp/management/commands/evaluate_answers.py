@@ -70,5 +70,8 @@ class Command(BaseCommand):
                     self.stdout.write(f"  [{item['id']}] {item['question']}")
                     detail = result.reason or f"引用 {'、'.join(result.citations)}"
                     self.stdout.write(f"      {detail}")
+                    if result.refused and (result.ai_answer or result.ai_citations):
+                        self.stdout.write(f"      AI 原本的引用：{result.ai_citations or '（沒有）'}")
+                        self.stdout.write(f"      AI 原本的回答：{result.ai_answer[:80] or '（空的）'}")
                     if not result.refused:
                         self.stdout.write(f"      回答：{result.answer[:80]}")
