@@ -39,6 +39,12 @@ class RerankUnavailable(Exception):
 DEFAULT_RERANK_CACHE_PATH = Path(settings.BASE_DIR) / "knowledge_base" / ".rerank_cache.json"
 
 
+def chunk_fingerprint(chunk):
+    """一塊資料的「指紋」：內容只要改一個字，指紋就會不同。"""
+
+    return hashlib.sha256(chunk.to_context_text().encode("utf-8")).hexdigest()[:12]
+
+
 class RerankOutput(BaseModel):
     """請 Gemini 照這個格式回答：候選的編號，由最相關排到最不相關。"""
 
@@ -182,8 +188,10 @@ class GeminiReranker(GeminiCaller):
         if not results:
             return []
 
-        ids = "|".join(r.chunk.chunk_id for r in results)
-        key = hashlib.sha256(f"rerank-v1|{query}|{ids}".encode("utf-8")).hexdigest()
+        # 鑰匙要包含「內容」，不能只有編號（PDF 07）：
+        # 文件改了但編號沒變時，只用編號當鑰匙會拿到「舊內容排出來的名次」。
+        candidates = "|".join(f"{r.chunk.chunk_id}={chunk_fingerprint(r.chunk)}" for r in results)
+        key = hashlib.sha256(f"rerank-v2|{query}|{candidates}".encode("utf-8")).hexdigest()
 
         ranking = self.cache.get(key)
         if ranking is None:

@@ -8,6 +8,7 @@ RAG 第五步：讓 AI 根據找到的資料寫回答，並標出處（PDF 06）
     4. 請 Gemini 只根據這 3 塊寫回答，並回報用了哪幾塊（引用）
     5. 檢查引用        ← AI 說它用了哪幾塊，要核對是不是真的有給它這幾塊
     6. 回答拒答        ← AI 說資料沒寫、或回答卻沒有任何有效引用 → 一樣說「我們正在確認」
+    7. 回答護欄        ← 回答裡有「保證」「已核准」這類承諾 → 攔下，交給人工（PDF 07）
 
 比喻：
     新進客服寫回覆前，主管規定「每一句都要寫上出自手冊第幾頁」。
@@ -22,6 +23,7 @@ from django.conf import settings
 from pydantic import BaseModel
 
 from .ai_service import sanitize_ticket_message
+from .guardrail_service import find_promises
 from .embedding_service import EmbeddingCache
 from .rerank_service import GeminiCaller, RerankUnavailable
 
@@ -176,13 +178,21 @@ class RagAnswerService:
             )
 
         refuse, citations, reason = check_answer(output, results)
+        if refuse:
+            reason = f"回答拒答：{reason}"
+        else:
+            # 最後一道：程式檢查有沒有承諾的說法（提示詞有交代，但 AI 不一定每次都聽）
+            promises = find_promises(output.answer)
+            if promises:
+                refuse = True
+                reason = f"回答護欄：出現承諾的說法 {'、'.join(promises)}"
         return RagAnswer(
             question=safe_question,
             answer=REFUSAL_MESSAGE if refuse else output.answer,
             refused=refuse,
-            reason=f"回答拒答：{reason}" if refuse else "",
+            reason=reason if refuse else "",
             top_score=score,
-            citations=citations,
+            citations=citations if not refuse else [],
             sources=results,
             ai_answer=output.answer,
             ai_citations=list(output.citations),
