@@ -259,7 +259,14 @@ class RetryTests(SimpleTestCase):
     def test_busy_model_is_retried_then_next_model_is_used(self):
         reranker = self.FlakyReranker(errors={"m1": 503})
         self.assertEqual(reranker.ask_with_retry("p"), [1])
-        self.assertEqual(reranker.asked, ["m1", "m1", "m1", "m2"])
+        self.assertEqual(reranker.asked, ["m1", "m1", "m2"])
+
+    def test_model_known_to_be_busy_is_skipped_for_later_questions(self):
+        reranker = self.FlakyReranker(errors={"m1": 503})
+        reranker.ask_with_retry("第一題")
+        reranker.asked = []
+        reranker.ask_with_retry("第二題")
+        self.assertEqual(reranker.asked, ["m2"])
 
     def test_missing_model_is_skipped_without_retry(self):
         reranker = self.FlakyReranker(errors={"m1": 404})
