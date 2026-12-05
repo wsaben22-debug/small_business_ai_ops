@@ -85,12 +85,15 @@ def clean_ranking(ranking, count):
 class GeminiReranker:
     """用 Gemini 替候選重新排名次，結果存快取，同樣的問題和候選不會問第二次。"""
 
-    def __init__(self, models=None, cache=None, retries=3, wait_seconds=10):
+    def __init__(self, models=None, cache=None, retries=2, wait_seconds=5, timeout_seconds=30):
         env_models = os.getenv("GEMINI_RERANK_MODELS", "")
         self.models = models or [m.strip() for m in env_models.split(",") if m.strip()] or DEFAULT_RERANK_MODELS
         self.cache = cache if cache is not None else EmbeddingCache(DEFAULT_RERANK_CACHE_PATH)
         self.retries = retries
         self.wait_seconds = wait_seconds
+        self.timeout_seconds = timeout_seconds
+        # 這次執行中已經確定「很忙或不存在」的模型，後面的題目就直接跳過，不再浪費時間等
+        self.unavailable_models = set()
 
     def ask_model(self, prompt, model):
         """真的呼叫 Gemini。測試時會換成假的，不用網路。"""
@@ -98,7 +101,15 @@ class GeminiReranker:
         from google import genai
         from google.genai import types
 
-        client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
+        # 和 ai_service.py 一樣：設定逾時，並關掉 SDK 自己的重試。
+        # 不關的話，SDK 會在背後默默重試很久，畫面看起來就像卡住了。
+        client = genai.Client(
+            api_key=os.getenv("GEMINI_API_KEY"),
+            http_options=types.HttpOptions(
+                timeout=self.timeout_seconds * 1000,
+                retry_options=types.HttpRetryOptions(attempts=1),
+            ),
+        )
         response = client.models.generate_content(
             model=model,
             contents=prompt,
@@ -126,21 +137,25 @@ class GeminiReranker:
         """
 
         for model in self.models:
+            if model in self.unavailable_models:
+                continue
             for attempt in range(1, self.retries + 1):
                 try:
                     return self.ask_model(prompt, model)
                 except Exception as exc:
                     code = getattr(exc, "code", None)
                     if code == self.MODEL_NOT_FOUND:
-                        print(f"  找不到模型 {model}，換下一個……")
+                        print(f"  找不到模型 {model}，這次執行都改用下一個……")
+                        self.unavailable_models.add(model)
                         break
                     if code not in self.TEMPORARY_ERRORS:
                         raise
                     if attempt == self.retries:
-                        print(f"  {model} 一直很忙（{code}），換下一個模型……")
+                        print(f"  {model} 一直很忙（{code}），這次執行都改用下一個模型……")
+                        self.unavailable_models.add(model)
                         break
                     wait = self.wait_seconds * 2 ** (attempt - 1)
-                    print(f"  {model} 暫時無法回應（{code}），{wait} 秒後重試……")
+                    print(f"  {model} 暫時無法回應（{code}），{wait} 秒後再試一次……")
                     time.sleep(wait)
 
         raise RerankUnavailable("所有重新排序模型都暫時無法使用")
@@ -181,6 +196,9 @@ class RerankSearch:
 
     def search(self, query, top_k=3):
         candidates = self.base_search(query, self.candidates)
+        self.asked = getattr(self, "asked", 0) + 1
+        # 每題印一行進度，畫面才看得出程式還在動（有快取的題目幾乎是瞬間完成）
+        print(f"  重新排序 第 {self.asked} 題：{query}")
         try:
             return self.reranker.rerank(query, candidates, top_k=top_k)
         except (RerankUnavailable, ValueError):
