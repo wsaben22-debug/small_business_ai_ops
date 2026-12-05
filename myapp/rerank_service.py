@@ -82,8 +82,16 @@ def clean_ranking(ranking, count):
     return cleaned
 
 
-class GeminiReranker:
-    """用 Gemini 替候選重新排名次，結果存快取，同樣的問題和候選不會問第二次。"""
+class GeminiCaller:
+    """
+    呼叫 Gemini 並要求照固定格式（schema）回答的共用零件。
+
+    重新排序（本檔）和寫回答（answer_service.py）都用它，
+    所以「逾時、重試、換模型」這些保護只寫一次（PDF 05 修了三次才修好的那些）。
+    子類別只要設定 schema，必要時改寫 ask_model。
+    """
+
+    schema = None
 
     def __init__(self, models=None, cache=None, retries=2, wait_seconds=5, timeout_seconds=30):
         env_models = os.getenv("GEMINI_RERANK_MODELS", "")
@@ -115,10 +123,10 @@ class GeminiReranker:
             contents=prompt,
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
-                response_schema=RerankOutput,
+                response_schema=self.schema,
             ),
         )
-        return RerankOutput.model_validate_json(response.text).ranking
+        return self.schema.model_validate_json(response.text)
 
     # 這些錯誤是「Gemini 那邊暫時有狀況」，等一下再試通常就好了：
     #   429 = 問太多次（免費額度每分鐘有上限）
@@ -158,7 +166,17 @@ class GeminiReranker:
                     print(f"  {model} 暫時無法回應（{code}），{wait} 秒後再試一次……")
                     time.sleep(wait)
 
-        raise RerankUnavailable("所有重新排序模型都暫時無法使用")
+        raise RerankUnavailable("所有 Gemini 模型都暫時無法使用")
+
+
+
+class GeminiReranker(GeminiCaller):
+    """用 Gemini 替候選重新排名次，結果存快取，同樣的問題和候選不會問第二次。"""
+
+    schema = RerankOutput
+
+    def ask_model(self, prompt, model):
+        return super().ask_model(prompt, model).ranking
 
     def rerank(self, query, results, top_k=3):
         if not results:
