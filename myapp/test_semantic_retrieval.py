@@ -175,7 +175,7 @@ class FakeReranker(GeminiReranker):
         self.answer = answer
         self.calls = 0
 
-    def ask_model(self, prompt):
+    def ask_model(self, prompt, model):
         self.calls += 1
         return self.answer
 
@@ -239,30 +239,43 @@ class RefusalTests(SimpleTestCase):
 class RetryTests(SimpleTestCase):
 
     class FlakyReranker(FakeReranker):
-        """前幾次假裝 Gemini 出錯，之後才回答。"""
+        """依模型名稱假裝出錯：errors = {模型: 要丟的錯誤代碼}，沒列出的模型就正常回答。"""
 
-        def __init__(self, error_code, failures):
+        def __init__(self, errors, models=("m1", "m2")):
             super().__init__(answer=[1])
-            self.error_code = error_code
-            self.failures = failures
+            self.models = list(models)
+            self.errors = errors
+            self.wait_seconds = 0
+            self.asked = []
 
-        def ask_model(self, prompt):
-            self.calls += 1
-            if self.calls <= self.failures:
-                error = Exception("暫時無法回應")
-                error.code = self.error_code
+        def ask_model(self, prompt, model):
+            self.asked.append(model)
+            if model in self.errors:
+                error = Exception("出錯")
+                error.code = self.errors[model]
                 raise error
             return self.answer
 
-    def test_busy_model_503_is_retried(self):
-        reranker = self.FlakyReranker(error_code=503, failures=2)
-        reranker.wait_seconds = 0
+    def test_busy_model_is_retried_then_next_model_is_used(self):
+        reranker = self.FlakyReranker(errors={"m1": 503})
         self.assertEqual(reranker.ask_with_retry("p"), [1])
-        self.assertEqual(reranker.calls, 3)
+        self.assertEqual(reranker.asked, ["m1", "m1", "m1", "m2"])
 
-    def test_other_errors_are_not_retried(self):
-        reranker = self.FlakyReranker(error_code=400, failures=1)
-        reranker.wait_seconds = 0
+    def test_missing_model_is_skipped_without_retry(self):
+        reranker = self.FlakyReranker(errors={"m1": 404})
+        self.assertEqual(reranker.ask_with_retry("p"), [1])
+        self.assertEqual(reranker.asked, ["m1", "m2"])
+
+    def test_other_errors_stop_immediately(self):
+        reranker = self.FlakyReranker(errors={"m1": 400})
         with self.assertRaises(Exception):
             reranker.ask_with_retry("p")
-        self.assertEqual(reranker.calls, 1)
+        self.assertEqual(reranker.asked, ["m1"])
+
+    def test_all_models_busy_falls_back_to_base_order(self):
+        reranker = self.FlakyReranker(errors={"m1": 503, "m2": 503})
+        candidates = [SearchResult(chunk=c, rank=i, score=0) for i, c in enumerate(CHUNKS, start=1)]
+        search = RerankSearch(lambda q, k: candidates[:k], reranker)
+        results = search.search("箱子少一件", top_k=1)
+        self.assertEqual(results[0].chunk.chunk_id, "refund#4")
+        self.assertEqual(search.fallback_queries, ["箱子少一件"])
