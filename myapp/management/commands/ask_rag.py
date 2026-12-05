@@ -30,6 +30,10 @@ class Command(BaseCommand):
 
         if result.refused:
             self.stdout.write(self.style.WARNING(f"【拒答】{result.reason}"))
+            # 回答拒答時，把 AI 原本寫的內容也印出來，才查得到是哪裡出問題
+            if result.ai_answer or result.ai_citations:
+                self.stdout.write(f"AI 原本的回答：{result.ai_answer or '（空的）'}")
+                self.stdout.write(f"AI 原本的引用：{result.ai_citations or '（沒有）'}")
         self.stdout.write(f"回答：{result.answer}")
 
         # 出處：AI 說它用了哪幾塊（已檢查過真的有給它）

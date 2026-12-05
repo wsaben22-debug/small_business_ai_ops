@@ -94,6 +94,14 @@ class RagAnswerServiceTests(SimpleTestCase):
         self.assertFalse(result.refused)
         self.assertEqual(result.citations, ["refund#4"])
 
+    def test_answer_refusal_keeps_what_the_ai_wrote_for_debugging(self):
+        output = AnswerOutput(answerable=True, answer="請提供照片", citations=["damaged.md#4"])
+        result = service(answerer=FakeAnswerer(output)).ask("東西壞了怎麼辦？")
+        self.assertTrue(result.refused)
+        self.assertEqual(result.answer, REFUSAL_MESSAGE)
+        self.assertEqual(result.ai_answer, "請提供照片")
+        self.assertEqual(result.ai_citations, ["damaged.md#4"])
+
     def test_low_retrieval_score_refuses_without_calling_ai(self):
         answerer = FakeAnswerer()
         result = service(gate=FakeGate(refuse=True, score=0.6), answerer=answerer).ask("可以用 LINE Pay 嗎？")

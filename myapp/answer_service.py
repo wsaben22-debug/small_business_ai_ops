@@ -122,6 +122,9 @@ class RagAnswer:
     top_score: float = 0.0
     citations: list = field(default_factory=list)
     sources: list = field(default_factory=list)  # 交給 AI 的那幾塊
+    # AI 原本寫的回答和引用（還沒檢查前）。被「回答拒答」時，用來查是哪裡出問題
+    ai_answer: str = ""
+    ai_citations: list = field(default_factory=list)
 
 
 class RagAnswerService:
@@ -167,6 +170,8 @@ class RagAnswerService:
             top_score=score,
             citations=citations,
             sources=results,
+            ai_answer=output.answer,
+            ai_citations=list(output.citations),
         )
 
 
