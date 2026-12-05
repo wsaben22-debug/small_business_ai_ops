@@ -205,6 +205,17 @@ class RerankTests(SimpleTestCase):
         reranker.rerank("箱子少一件", self.candidates())
         self.assertEqual(reranker.calls, 1)
 
+    def test_changed_document_content_is_not_served_from_old_cache(self):
+        # PDF 07：編號一樣、內容改了 → 要重新排序，不能拿舊名次
+        reranker = FakeReranker(answer=[2, 1])
+        reranker.rerank("箱子少一件", self.candidates())
+        edited = [
+            SearchResult(chunk=make_chunk("refund#4", "退款時程", "改成 7 到 10 天"), rank=1, score=0),
+            self.candidates()[1],
+        ]
+        reranker.rerank("箱子少一件", edited)
+        self.assertEqual(reranker.calls, 2)
+
     def test_prompt_contains_question_and_numbered_candidates(self):
         prompt = build_rerank_prompt("箱子少一件", self.candidates())
         self.assertIn("顧客問題：箱子少一件", prompt)

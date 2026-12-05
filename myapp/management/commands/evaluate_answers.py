@@ -3,7 +3,7 @@
 
     有答案的題目（retrieval_questions.json）：
         - 引用正確：AI 引用的出處裡，有包含標準答案那塊
-        - 誤拒：明明有答案卻拒答
+        - 誤拒：明明有答案卻拒答（包含被回答護欄攔下的，PDF 07）
     沒答案的題目（no_answer_questions.json）：
         - 正確拒答 vs 誤答（編出知識庫沒有的內容）
 
@@ -58,6 +58,11 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS(
             f"有答案 {len(answerable)} 題：引用正確 {cited_right}、引用錯誤 {len(cited_wrong)}、誤拒 {len(refused)}"
         ))
+        guarded = [item for item, result in refused if result.reason.startswith("回答護欄")]
+        if guarded:
+            self.stdout.write(self.style.WARNING(
+                f"  其中 {len(guarded)} 題是被回答護欄攔下（看下面【誤拒】的原因，判斷是真的承諾還是誤攔）"
+            ))
         self.stdout.write(self.style.SUCCESS(
             f"沒答案 {len(no_answer)} 題：正確拒答 {len(no_answer) - len(wrongly_answered)}、誤答 {len(wrongly_answered)}"
         ))
