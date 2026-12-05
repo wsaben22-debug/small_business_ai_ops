@@ -89,6 +89,13 @@ class PromptTests(SimpleTestCase):
 
 class RagAnswerServiceTests(SimpleTestCase):
 
+    def test_citation_with_brackets_still_counts(self):
+        # q39 的真實情況：AI 把方括號一起抄回來
+        output = AnswerOutput(answerable=True, answer="…", citations=["[refund#4]", " refund#4 "])
+        refuse, citations, _ = check_answer(output, results())
+        self.assertFalse(refuse)
+        self.assertEqual(citations, ["refund#4"])
+
     def test_good_answer_is_returned_with_citations(self):
         result = service().ask("錢什麼時候回來？")
         self.assertFalse(result.refused)

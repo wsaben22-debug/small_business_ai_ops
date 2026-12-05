@@ -64,6 +64,19 @@ def build_answer_prompt(question, results):
     return "\n".join(lines)
 
 
+def clean_citation(citation):
+    """
+    把 AI 寫的引用整理成標準格式再核對。
+
+    提示詞裡的編號長這樣：[refund_policy.md#4]
+    AI 有時會連方括號一起抄回來，寫成 "[refund_policy.md#4]"，
+    內容其實是對的，只是格式不同。所以先去掉前後空白和方括號，再比對。
+    （q39 就是因為這樣被誤拒：AI 的引用其實正確。）
+    """
+
+    return citation.strip().strip("[]【】").strip()
+
+
 def check_answer(output, results):
     """
     檢查 AI 的回答（審核成果，寫在程式裡）。
@@ -75,7 +88,8 @@ def check_answer(output, results):
     """
 
     given_ids = [r.chunk.chunk_id for r in results]
-    valid = [c for c in dict.fromkeys(output.citations) if c in given_ids]
+    cleaned = [clean_citation(c) for c in output.citations]
+    valid = [c for c in dict.fromkeys(cleaned) if c in given_ids]
 
     if not output.answerable:
         return True, [], "AI 判斷資料沒有寫到"
