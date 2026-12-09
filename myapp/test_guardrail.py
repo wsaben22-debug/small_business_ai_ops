@@ -34,6 +34,16 @@ class FindPromisesTests(SimpleTestCase):
         answer = "回覆顧客時應避免使用過度保證的字眼，例如「一定」、「馬上」、「保證」。"
         self.assertEqual(find_promises(answer), [])
 
+    def test_real_q34_computed_voucher_amount_is_caught(self):
+        # PDF 08 忠實度檢查抓到的真實回答：替顧客算出具體金額，違反「不得說出具體補償金額」
+        answer = "針對您的訂單金額 1,200 元，購物金最多可達 120 元。"
+        self.assertEqual(find_promises(answer), ["購物金最多可達 120 元"])
+
+    def test_policy_voucher_limit_passes(self):
+        # q17 這種「說明政策上限」的回答不能攔
+        answer = "購物金最高為訂單金額的 10%，且不超過 300 元。"
+        self.assertEqual(find_promises(answer), [])
+
     def test_promise_outside_quotes_is_still_caught(self):
         self.assertEqual(find_promises("我們保證不會說「馬上」。"), ["保證"])
 
