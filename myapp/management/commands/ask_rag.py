@@ -24,6 +24,9 @@ class Command(BaseCommand):
         service = build_rag_service(use_rerank=not options["no_rerank"])
         result = service.ask(options["question"])
 
+        rerank = getattr(service, "rerank_search", None)
+        if rerank and rerank.fallback_queries:
+            self.stdout.write(self.style.WARNING("注意：重新排序失敗（Gemini 太忙），這次改用混合搜尋的順序"))
         self.stdout.write(f"問題：{result.question}")
         self.stdout.write(f"第 1 名相似度：{result.top_score:.3f}")
         self.stdout.write("")

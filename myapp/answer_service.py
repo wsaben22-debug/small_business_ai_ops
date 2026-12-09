@@ -215,7 +215,12 @@ def build_rag_service(use_rerank=True, threshold=DEFAULT_REFUSAL_THRESHOLD):
     chunks = load_knowledge_chunks()
     semantic = SemanticIndex(chunks, GeminiEmbedder())
     search = HybridSearch(KeywordIndex(chunks), semantic).search
+    rerank = None
     if use_rerank:
-        search = RerankSearch(search, GeminiReranker()).search
+        rerank = RerankSearch(search, GeminiReranker())
+        search = rerank.search
 
-    return RagAnswerService(search, RefusalGate(semantic, threshold), GeminiAnswerer())
+    service = RagAnswerService(search, RefusalGate(semantic, threshold), GeminiAnswerer())
+    # 留著，指令才能報告「哪幾題重新排序失敗、改用混合搜尋的順序」（PDF 07 q32、q33 的教訓）
+    service.rerank_search = rerank
+    return service
