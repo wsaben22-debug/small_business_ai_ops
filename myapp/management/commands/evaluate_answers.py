@@ -67,6 +67,17 @@ class Command(BaseCommand):
             f"沒答案 {len(no_answer)} 題：正確拒答 {len(no_answer) - len(wrongly_answered)}、誤答 {len(wrongly_answered)}"
         ))
 
+        # 重新排序失敗的題目：Gemini 太忙，改用混合搜尋的順序，交給 AI 的資料可能不一樣
+        # （PDF 07：q32、q33 就是這樣被誤拒，但畫面沒有提醒，差點以為是程式改壞了）
+        rerank = getattr(service, "rerank_search", None)
+        if rerank and rerank.fallback_queries:
+            self.stdout.write(self.style.WARNING(
+                f"\n注意：有 {len(rerank.fallback_queries)} 題重新排序失敗（Gemini 太忙），改用混合搜尋的順序。"
+                "這幾題的結果不代表正常狀況，建議等一下再跑一次："
+            ))
+            for query in rerank.fallback_queries:
+                self.stdout.write(f"  - {query}")
+
         # 失敗的題目才是重點：列出來，人工看原因
         for title, rows in [("誤拒", refused), ("引用錯誤", cited_wrong), ("誤答", wrongly_answered)]:
             if rows:
