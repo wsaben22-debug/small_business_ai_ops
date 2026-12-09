@@ -26,3 +26,4 @@ db_demo_recording*.sqlite3
 knowledge_base/.embedding_cache.json
 knowledge_base/.rerank_cache.json
 knowledge_base/.answer_cache.json
+knowledge_base/.judge_cache.json
