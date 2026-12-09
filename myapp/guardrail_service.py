@@ -40,6 +40,11 @@ FORBIDDEN_PHRASES = [
 # 承諾具體金額，例如「會補償您 200 元」「退給您 1,500 元」
 AMOUNT_PROMISE = re.compile(r"(補償|賠償|退|賠)(給)?(您|你)\s*[\d,，]+\s*元")
 
+# 替顧客算出具體的購物金金額，例如「購物金最多可達 120 元」（PDF 08 忠實度檢查抓到的 q34）
+# 政策本身的上限寫法「購物金最高為訂單金額的 10%，且不超過 300 元」不會被攔：
+# 「購物金」後面 8 個字內接的是「訂單金額的 10%」，不是「數字＋元」
+VOUCHER_AMOUNT = re.compile(r"購物金[^。，、；\d]{0,8}[\d,]+\s*元")
+
 # 「」或『』裡面的文字：回答在引用、說明某個字，不是在承諾
 QUOTED = re.compile(r"「[^」]*」|『[^』]*』")
 
@@ -64,4 +69,5 @@ def find_promises(answer):
 
     hits = [phrase for phrase in FORBIDDEN_PHRASES if phrase in text]
     hits += [m.group(0) for m in AMOUNT_PROMISE.finditer(text)]
+    hits += [m.group(0) for m in VOUCHER_AMOUNT.finditer(text)]
     return hits
