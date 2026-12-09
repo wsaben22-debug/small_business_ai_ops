@@ -99,13 +99,16 @@ class GeminiCaller:
 
     schema = None
 
-    def __init__(self, models=None, cache=None, retries=2, wait_seconds=5, timeout_seconds=30):
+    def __init__(self, models=None, cache=None, retries=2, wait_seconds=5, timeout_seconds=30,
+                 rate_limit_wait=60):
         env_models = os.getenv("GEMINI_RERANK_MODELS", "")
         self.models = models or [m.strip() for m in env_models.split(",") if m.strip()] or DEFAULT_RERANK_MODELS
         self.cache = cache if cache is not None else EmbeddingCache(DEFAULT_RERANK_CACHE_PATH)
         self.retries = retries
         self.wait_seconds = wait_seconds
         self.timeout_seconds = timeout_seconds
+        # 429 是「這一分鐘問太多次」（免費額度有每分鐘上限），等 5 秒沒用，要等到下一分鐘
+        self.rate_limit_wait = rate_limit_wait
         # 這次執行中已經確定「很忙或不存在」的模型，後面的題目就直接跳過，不再浪費時間等
         self.unavailable_models = set()
 
@@ -145,7 +148,8 @@ class GeminiCaller:
         """
         比喻：打電話給第一家店，忙線就等一下再打；打了幾次都忙線，就換第二家店。
 
-        - 暫時的錯誤（429、500、503）：同一個模型等一下再試，最多 retries 次（等 10、20 秒）
+        - 暫時的錯誤（500、503）：同一個模型等一下再試，最多 retries 次
+        - 429（這一分鐘問太多次）：等 rate_limit_wait 秒（預設 60）讓額度恢復，再試一次
         - 還是不行，或模型不存在（404）：換清單上的下一個模型
         - 其他錯誤（例如金鑰錯誤）：直接停下來，因為換模型也不會好
         """
@@ -168,7 +172,10 @@ class GeminiCaller:
                         print(f"  {model} 一直很忙（{code}），這次執行都改用下一個模型……")
                         self.unavailable_models.add(model)
                         break
-                    wait = self.wait_seconds * 2 ** (attempt - 1)
+                    if code == 429:
+                        wait = self.rate_limit_wait
+                    else:
+                        wait = self.wait_seconds * 2 ** (attempt - 1)
                     print(f"  {model} 暫時無法回應（{code}），{wait} 秒後再試一次……")
                     time.sleep(wait)
 

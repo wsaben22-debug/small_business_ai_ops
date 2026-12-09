@@ -257,6 +257,7 @@ class RetryTests(SimpleTestCase):
             self.models = list(models)
             self.errors = errors
             self.wait_seconds = 0
+            self.rate_limit_wait = 0
             self.asked = []
 
         def ask_model(self, prompt, model):
@@ -271,6 +272,21 @@ class RetryTests(SimpleTestCase):
         reranker = self.FlakyReranker(errors={"m1": 503})
         self.assertEqual(reranker.ask_with_retry("p"), [1])
         self.assertEqual(reranker.asked, ["m1", "m1", "m2"])
+
+    def test_rate_limit_waits_for_quota_then_retries_same_model(self):
+        # 429 = 這一分鐘問太多次：等額度恢復後，同一個模型再試
+        reranker = self.FlakyReranker(errors={"m1": 429})
+        reranker.rate_limit_wait = 0
+        waits = []
+        import myapp.rerank_service as rs
+        original = rs.time.sleep
+        rs.time.sleep = waits.append
+        try:
+            reranker.ask_with_retry("p")
+        finally:
+            rs.time.sleep = original
+        self.assertEqual(reranker.asked, ["m1", "m1", "m2"])
+        self.assertEqual(waits, [0])
 
     def test_model_known_to_be_busy_is_skipped_for_later_questions(self):
         reranker = self.FlakyReranker(errors={"m1": 503})
