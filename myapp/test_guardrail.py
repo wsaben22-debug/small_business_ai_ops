@@ -29,6 +29,11 @@ class FindPromisesTests(SimpleTestCase):
         # q29「回覆顧客時要避免哪些字眼？」的正確回答，會把禁止字眼寫在「」裡
         self.assertEqual(find_promises("請避免使用「一定」、「馬上」、「保證」等字眼。"), [])
 
+    def test_real_q29_answer_passes(self):
+        # 使用者電腦上 evaluate_answers 的真實回答（PDF 07 練習）
+        answer = "回覆顧客時應避免使用過度保證的字眼，例如「一定」、「馬上」、「保證」。"
+        self.assertEqual(find_promises(answer), [])
+
     def test_promise_outside_quotes_is_still_caught(self):
         self.assertEqual(find_promises("我們保證不會說「馬上」。"), ["保證"])
 

@@ -43,6 +43,11 @@ AMOUNT_PROMISE = re.compile(r"(補償|賠償|退|賠)(給)?(您|你)\s*[\d,，]+
 # 「」或『』裡面的文字：回答在引用、說明某個字，不是在承諾
 QUOTED = re.compile(r"「[^」]*」|『[^』]*』")
 
+# 含有禁止字眼、但意思是「說明規定」的固定說法，先拿掉再檢查。
+# 例：q29 的正確回答「應避免使用過度保證的字眼」——「過度保證」在引號外面，
+#     PDF 07 的 evaluate_answers 因此誤攔了 q29。
+EXPLANATION_PHRASES = ["過度保證"]
+
 
 def find_promises(answer):
     """
@@ -54,6 +59,8 @@ def find_promises(answer):
 
     # 先把引號裡的內容拿掉，再檢查
     text = QUOTED.sub("", answer)
+    for phrase in EXPLANATION_PHRASES:
+        text = text.replace(phrase, "")
 
     hits = [phrase for phrase in FORBIDDEN_PHRASES if phrase in text]
     hits += [m.group(0) for m in AMOUNT_PROMISE.finditer(text)]
