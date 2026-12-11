@@ -514,6 +514,84 @@ Waiting Hours 會隨時間增加，成果發表前必須重新準備展示時間
 
 ---
 
+# V4 — RAG 客服政策問答 ✅
+
+狀態：2026-12-09 完成（PR #2、#4–#19）。學習教材：PDF 00–08（`docs/learning/01`–`07`）。
+
+## 階段目標
+
+V3 的 AI Assist 提示詞規定「不可以編造公司政策」，但 AI 手上沒有政策可以查。
+V4 讓 AI 根據 `knowledge_base/policies/` 的客服政策回答，並且每句話都要有出處、找不到就拒答。
+
+## 完整流程（`myapp/answer_service.py`）
+
+1. 遮蔽個資（沿用 `sanitize_ticket_message`）
+2. 檢索拒答：語意搜尋第 1 名相似度 < 0.70 → 拒答
+3. 混合搜尋（BM25 ＋ 語意，RRF 合併）取 10 塊 → Gemini 重新排序取前 3 塊
+4. Gemini 只根據這 3 塊寫回答，回報引用的 chunk 編號
+5. 引用檢查：引用了沒給它的資料 → 丟掉；沒有有效引用 → 拒答
+6. 回答護欄（`guardrail_service.find_promises`）：承諾字眼、具體補償金額 → 攔下轉人工
+
+## 各階段與決策
+
+| 階段 | 解決什麼 | 結果與決策 |
+|---|---|---|
+| 切段 Chunking（PDF 01） | 整份文件太長，重點被稀釋 | 依標題切，6 份文件 → 26 塊 |
+| 關鍵字基準（PDF 02–03） | 先有可比較的基準 | 46 題人工標註；BM25 Hit@3 82.6%、MRR 0.728 |
+| 語意＋混合搜尋（PDF 04） | 顧客用字跟文件不同 | 語意 100%；混合 97.8%（q33 被關鍵字雜訊拖累） |
+| 重新排序＋拒答（PDF 05） | 排序不準；知識庫沒有答案時硬答 | **決策：開啟 Rerank**（100%、0.967）；**拒答門檻 0.70**（誤答 0、誤拒 2） |
+| 寫回答＋引用（PDF 06） | 編造、沒有出處 | 引用正確 44、錯誤 0；q39 誤拒原因是引用多了方括號 → `clean_citation` |
+| 護欄＋知識庫更新（PDF 07） | 越權承諾；文件改了索引沒更新 | `find_promises`；`index_manifest.json` ＋ `check_knowledge`；修正 rerank 快取鑰匙沒包含內容的 bug |
+| 忠實度（PDF 08） | 引用對、意思被改 | LLM-as-a-judge，忠實度 88.5%；人工複查 10 題可疑 → 2 題真的不忠實；q34 算出購物金金額 → 護欄 `VOUCHER_AMOUNT` |
+
+## Gemini 可靠性教訓（PR #8–#10、#18）
+
+- google-genai SDK 預設會在背後重試、沒有逾時，看起來像卡住 → 設定 timeout，關掉 SDK 重試，自己控制重試
+- 503 太忙：短暫等待再試，仍失敗就換備援模型（`GEMINI_RERANK_MODELS`）
+- 429 每分鐘額度用完：等 60 秒
+- 重新排序失敗不讓系統停下：降級為混合搜尋的順序，並在指令輸出列出題目
+- 所有 Gemini 結果都有本機快取（`knowledge_base/.*_cache.json`，不上傳 GitHub），重跑評估不重複花額度
+
+## 上線後觀察清單
+
+- 拒答門檻安全距離只有 0.013（沒答案題目最高 0.687）；q06（0.706）、q33（0.700）緊貼門檻
+- 誤拒 q18、q45；PR #19 後 q34 會被護欄攔下（正確的攔截）
+- 護欄是字詞比對，會誤攔、漏攔，靠人工抽查
+- 更根本的 q34 修法是在寫回答的提示詞加規則，因 Gemini 額度暫緩
+
+---
+
+# V5 — 客服 Agent 🚧
+
+狀態：進行中。學習教材：Agent A1–A5（`docs/learning/A1_*`）。
+
+## 階段目標
+
+V4 是固定流程：每一題都走同一條路。打招呼也會去搜尋（被拒答），一則訊息問兩件事只查一次（漏答）。
+V5 讓 AI 決定「要不要查、查什麼、查幾次」，但會動到錢的動作仍由 Risk Gate 與人決定。
+
+類型：**單一 Agent ＋ 工具 ＋ 人工核准**（企業上線最常見的做法）。多 Agent 只介紹、不實作。
+
+## 規劃
+
+| 階段 | 內容 | 狀態 |
+|---|---|---|
+| A1 | Agent 迴圈；RAG 包成工具 `search_policy`；步數上限、工具白名單、回答護欄 | ✅ PR #20 |
+| A2 | 工具呼叫：查訂單、查工單（Gemini Function Calling） | 待做 |
+| A3 | 人工核准：會改資料或動到錢的動作接上 Risk Gate | 待做 |
+| A4 | Agent 評估：有沒有選對工具、該查卻沒查 | 待做 |
+| A5 | 出錯與安全：無限迴圈、工具用錯、提示詞注入 | 待做 |
+
+## A1 — Agent 迴圈 ✅
+
+- `myapp/agent_service.py`：每一步請 Gemini 回 `AgentStep`（thought / action / action_input）
+- 程式執行工具，把結果（Observation）加進紀錄，再問下一步
+- 邊界寫在程式裡：最多 4 步（超過轉人工）、不在清單上的工具不執行、最後回答過護欄、遮蔽個資
+- `python manage.py ask_agent "問題"` 印出每一步的想法、工具輸入與結果
+- 11 個測試，用照劇本回答的假 AI，不呼叫 Gemini
+
+---
+
 # 後續改善清單
 
 以下項目暫不插入目前主線，留待核心工作完成後統一評估。
@@ -527,7 +605,7 @@ Waiting Hours 會隨時間增加，成果發表前必須重新準備展示時間
 
 ## AI Reliability
 
-- 暫時性 5xx 錯誤的有限重試
+- ~~暫時性 5xx 錯誤的有限重試~~（V4 已完成：逾時、重試、模型備援，見 `rerank_service.GeminiCaller`；V3 AI Assist 有逾時，但還沒有重試和備援模型）
 - 更明確的錯誤提示
 - 避免冗長等待影響展示
 - Prompt 品質改善
@@ -545,7 +623,7 @@ Waiting Hours 會隨時間增加，成果發表前必須重新準備展示時間
 
 完成作品後，依照：
 
-V0 → V1 → V2 → V2.0.1 → V3 Lite → Deployment
+V0 → V1 → V2 → V2.0.1 → V3 Lite → V4 RAG → V5 Agent → Deployment
 
 進行系統性複習。
 
@@ -568,5 +646,7 @@ V0 → V1 → V2 → V2.0.1 → V3 Lite → Deployment
 - Git / GitHub
 - Workflow Architecture
 - Human-in-the-Loop
+- RAG：Chunking、Embedding、BM25、Hybrid Search、Rerank、拒答門檻、引用、護欄、忠實度
+- Agent：Agent 迴圈、Tool Calling、步數上限、工具白名單
 
 目前仍以完成專案及成果發表為優先，不因個別基礎概念尚未完全理解而停止開發。
