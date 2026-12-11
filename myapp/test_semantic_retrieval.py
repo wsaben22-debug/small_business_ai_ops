@@ -288,6 +288,29 @@ class RetryTests(SimpleTestCase):
         self.assertEqual(reranker.asked, ["m1", "m1", "m2"])
         self.assertEqual(waits, [0])
 
+    def test_deadline_exceeded_504_is_retried_then_next_model_is_used(self):
+        # A1 練習：gemini-3.5-flash 回 504，原本程式直接當掉
+        reranker = self.FlakyReranker(errors={"m1": 504})
+        self.assertEqual(reranker.ask_with_retry("p"), [1])
+        self.assertEqual(reranker.asked, ["m1", "m1", "m2"])
+
+    def test_our_own_timeout_is_treated_like_504(self):
+        class ReadTimeout(Exception):
+            pass
+
+        reranker = self.FlakyReranker(errors={})
+        calls = []
+
+        def ask_model(prompt, model):
+            calls.append(model)
+            if model == "m1":
+                raise ReadTimeout("timed out")
+            return [1]
+
+        reranker.ask_model = ask_model
+        self.assertEqual(reranker.ask_with_retry("p"), [1])
+        self.assertEqual(calls, ["m1", "m1", "m2"])
+
     def test_model_known_to_be_busy_is_skipped_for_later_questions(self):
         reranker = self.FlakyReranker(errors={"m1": 503})
         reranker.ask_with_retry("第一題")

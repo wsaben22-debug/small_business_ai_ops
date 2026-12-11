@@ -141,7 +141,10 @@ class GeminiCaller:
     #   429 = 問太多次（免費額度每分鐘有上限）
     #   500 = Gemini 內部錯誤
     #   503 = 模型太忙（high demand）
-    TEMPORARY_ERRORS = {429, 500, 503}
+    #   504 = Gemini 那邊處理太久、超過時限（DEADLINE_EXCEEDED）
+    #         A1 練習時 ask_agent 遇到，原本沒列在這裡，程式就直接當掉
+    TEMPORARY_ERRORS = {429, 500, 503, 504}
+    GATEWAY_TIMEOUT = 504
     MODEL_NOT_FOUND = 404
 
     def ask_with_retry(self, prompt):
@@ -162,6 +165,9 @@ class GeminiCaller:
                     return self.ask_model(prompt, model)
                 except Exception as exc:
                     code = getattr(exc, "code", None)
+                    # 我們這邊設的逾時（timeout_seconds）到了：錯誤沒有代碼，當成 504 一樣處理
+                    if code is None and "timeout" in type(exc).__name__.lower():
+                        code = self.GATEWAY_TIMEOUT
                     if code == self.MODEL_NOT_FOUND:
                         print(f"  找不到模型 {model}，這次執行都改用下一個……")
                         self.unavailable_models.add(model)
