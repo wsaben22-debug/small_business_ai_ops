@@ -6,6 +6,11 @@ Small Business AI Ops 是一套以客服案件（Support Ticket）為入口的�
 
 專案聚焦於中小型電商的訂單客服問題，將原本需要人工逐筆判斷的客服案件，轉換為可追蹤、可解釋且具有人工作業控制的 Workflow。
 
+在這條 Workflow 之上，專案再延伸出兩個 AI 能力：
+
+- **RAG 客服政策問答**（V4，已完成）：根據公司客服政策回答顧客問題，每個回答都附出處，找不到可靠答案時會拒答。
+- **客服 Agent**（V5，進行中）：由 AI 判斷這題要不要查政策、要查幾次；會動到錢的動作仍交給 Risk Gate 與人工審核。
+
 ## Project Goal
 
 本專案不只是 CRUD 或 AI 聊天機器人，而是建立一條可信任的營運決策流程。
@@ -49,6 +54,34 @@ Risk Gate
 Record / Audit Trail
     ↓
 Dashboard
+```
+
+### RAG 客服政策問答（V4）
+
+```text
+顧客問題
+    ↓
+遮蔽個資（電話、Email 不送給 Gemini）
+    ↓
+檢索拒答（語意相似度 < 0.70 → 不回答，轉人工）
+    ↓
+混合搜尋（BM25 + 語意向量，RRF 合併）→ Gemini 重新排序 → 取前 3 塊
+    ↓
+Gemini 只根據這 3 塊寫回答，並標出引用
+    ↓
+引用檢查（引用了沒給它的資料 → 丟掉；沒有有效引用 → 拒答）
+    ↓
+回答護欄（「已核准」「保證」、具體補償金額 → 攔下，轉人工）
+    ↓
+回答＋出處
+```
+
+### 客服 Agent（V5，進行中）
+
+```text
+顧客問題 → Agent 想下一步 ─┬─ 用工具 search_policy（上面整條 RAG）→ 看結果 → 再想
+                          └─ 可以回答了 → 回答護欄 → 回覆
+邊界：最多 4 步（超過轉人工）、只能用清單上的工具、最後回答一樣過護欄
 ```
 
 ## Key Features
@@ -126,6 +159,23 @@ AI 呼叫失敗也會保留紀錄，讓人工審核流程可以繼續運作。
 
 介面採用繁體中文與原生 CSS，呈現簡潔的營運管理介面。
 
+### 7. RAG 客服政策問答（V4）
+
+- 知識庫：`knowledge_base/policies/` 6 份客服政策（退款、配送、損壞缺件、補償、FAQ、原因代碼），依標題切成 26 塊
+- 搜尋：BM25 關鍵字、Gemini Embedding 語意搜尋、混合搜尋（RRF）、Gemini 重新排序（Rerank）
+- 兩層拒答：檢索拒答（相似度門檻 0.70）＋ 回答拒答（AI 判斷資料沒寫、或沒有有效引用）
+- 引用檢查、回答護欄（程式比對承諾字眼與具體金額）
+- 知識庫更新檢查：`index_manifest.json` 記錄每塊的內容指紋，文件改了沒重建索引時測試會失敗
+- 評估：46 題人工標註題目 ＋ 10 題「知識庫沒有答案」題目；忠實度用 LLM-as-a-judge 逐句檢查
+- Gemini 可靠性：逾時、自行重試、429 等待額度恢復、模型備援清單、重新排序失敗時降級為混合搜尋並列出題目
+
+### 8. 客服 Agent（V5，進行中）
+
+- `myapp/agent_service.py`：Agent 迴圈（想 → 用工具 → 看結果 → 再想）
+- 整條 RAG 包成工具 `search_policy`
+- 程式設下的邊界：步數上限 4、工具白名單、最後回答過護欄
+- 規劃中：查訂單／工單工具、會動到錢的動作接上 Risk Gate 人工核准、Agent 評估、安全（提示詞注入、無限迴圈）
+
 ## Technology Stack
 
 | Category | Technology |
@@ -136,6 +186,9 @@ AI 呼叫失敗也會保留紀錄，讓人工審核流程可以繼續運作。
 | ORM | Django ORM |
 | AI Integration | Google Gemini API、Google GenAI SDK |
 | AI Output Validation | Pydantic |
+| Embedding | Gemini Embedding（gemini-embedding-001，768 維） |
+| Retrieval | BM25、Cosine Similarity、RRF（Reciprocal Rank Fusion）、LLM Rerank |
+| RAG / Agent Evaluation | Hit Rate@3、MRR、引用正確率、誤拒／誤答、忠實度（LLM-as-a-judge） |
 | Frontend | Django Templates、HTML、CSS |
 | Authentication | Django Auth、DRF Authentication |
 | Testing | Django TestCase、APITestCase、Mock |
@@ -151,6 +204,8 @@ AI 呼叫失敗也會保留紀錄，讓人工審核流程可以繼續運作。
 | V2.0.1 | Reliability Hardening、Data Consistency | Completed |
 | V3 Lite | Gemini AI Assist、Human-in-the-Loop | Core Implemented |
 | Finalization | Demo Data、E2E Verification、Documentation | In Progress |
+| V4 | RAG 客服政策問答：搜尋、拒答、引用、護欄、評估 | Completed（2026-12） |
+| V5 | 客服 Agent：工具呼叫、人工核准、Agent 評估、安全 | In Progress（A1 完成） |
 
 ## Demo Data & Workflow
 
@@ -209,11 +264,43 @@ python manage.py seed_demo_triage --execute
 
 配送補償案件遭遇 Gemini HTTP 504，系統保留失敗紀錄，人工仍可完成審核並記錄處理原因。
 
+## RAG Evaluation Results
+
+評估資料：46 題有答案的題目（含 6 題原因代碼題）＋ 10 題知識庫沒有答案的題目。
+
+**檢索（Hit Rate@3 / MRR）**
+
+| 方法 | Hit Rate@3 | MRR |
+|---|---:|---:|
+| 關鍵字 BM25 | 82.6% | 0.728 |
+| 語意搜尋 | 100% | 0.989 |
+| 混合搜尋 | 97.8% | 0.912 |
+| 混合搜尋＋重新排序（採用） | 100% | 0.967 |
+
+**回答（2026-12-09）**
+
+- 引用正確 44 題、錯誤 0 題
+- 知識庫沒有答案的 10 題：10 題都拒答，誤答 0 題
+- 誤拒 2 題（q18、q45，相似度略低於 0.70 門檻）
+- 忠實度 88.5%（審核 44 題、87 句主張）。人工複查審核員挑出的 10 題：2 題真的不忠實，其中替顧客算出購物金金額的 q34 已由護欄攔下；其餘多為審核員太嚴
+
+RAG 相關指令（需要 `GEMINI_API_KEY`）：
+
+```bash
+python manage.py ask_rag "錢什麼時候會回到我的卡裡？"
+python manage.py evaluate_retrieval
+python manage.py evaluate_refusal
+python manage.py evaluate_answers
+python manage.py evaluate_faithfulness
+python manage.py check_knowledge        # 改了政策文件後執行
+python manage.py ask_agent "耳機壞了要怎麼處理？退款多久會到？"
+```
+
 ## Testing & Reliability
 
-截至 2026-10-22：
+截至 2026-12-11：
 
-- Django Full Test Suite：**84 / 84 PASS**
+- Django Full Test Suite：**208 / 208 PASS**（2026-10-22 為 84；新增的測試涵蓋 RAG 與 Agent，以假的 AI 取代 Gemini，不需要網路）
 - Django System Check：**0 issues**
 - 完成 Decision / Risk Gate 一對一資料驗證
 - 完成 Auto Handle 與 Human Review 核心 E2E 驗證
@@ -237,9 +324,14 @@ python manage.py seed_demo_triage --execute
 - AI 回覆草稿需要人工確認，不可直接視為已完成的處理承諾。
 - Demo Ticket 的等待時間會持續變化，正式展示前需要重新準備時間基準。
 - 正式部署、監控及完整 Production Hardening 尚未完成。
+- 拒答門檻 0.70 的安全距離很小（沒答案題目最高 0.687），有答案的 q06、q33 也緊貼門檻，上線後要觀察。
+- 回答護欄用字詞比對，會有誤攔與漏攔，不能取代人工審核。
+- 忠實度檢查只在評估時執行，不是每個回答都檢查。
+- Gemini 免費額度常遇到 429／503，評估指令可能需要分次執行（已審核的題目有快取）。
+- 客服 Agent 目前只有查政策一個工具，尚未接上訂單資料與 Risk Gate。
 
 ## Project Status
 
-目前 V3 Lite 核心功能已完成實作，正在進行 Final Verification、文件整理及成果發表準備。
+V3 Lite 核心功能已完成。V4 RAG 客服政策問答已完成，並有完整評估數字；V5 客服 Agent 進行中（A1：Agent 迴圈與 RAG 工具已完成）。
 
 本專案重點在於展示如何將業務規則、API、資料庫、Workflow、自動化與 AI Assist 整合為一套具備風險控制及可追溯性的營運系統。
