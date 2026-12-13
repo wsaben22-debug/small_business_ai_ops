@@ -578,7 +578,7 @@ V5 讓 AI 決定「要不要查、查什麼、查幾次」，但會動到錢的�
 |---|---|---|
 | A1 | Agent 迴圈；RAG 包成工具 `search_policy`；步數上限、工具白名單、回答護欄 | ✅ PR #20 |
 | A2 | 工具呼叫：查訂單、查工單；工具安全設計 | ✅ |
-| A3 | 人工核准：會改資料或動到錢的動作接上 Risk Gate | 待做 |
+| A3 | 人工核准：退款申請接上 Risk Gate | ✅ |
 | A4 | Agent 評估：有沒有選對工具、該查卻沒查 | 待做 |
 | A5 | 出錯與安全：無限迴圈、工具用錯、提示詞注入 | 待做 |
 
@@ -601,6 +601,21 @@ V5 讓 AI 決定「要不要查、查什麼、查幾次」，但會動到錢的�
 - 提示詞規則 9：需要編號但顧客沒給 → 先問，不可以猜
 - 已知風險：只要知道訂單編號就查得到，沒有驗證身分（A5）；靠「不回個資」降低影響
 - 選擇用 JSON 決定，不換成 Gemini 內建 Function Calling：3 個工具、各 1 個參數時效果差不多，JSON 寫法每一步看得到；A3 參數變多時再評估
+- 練習結果（2026-12-13）：4 題都和預測一致。發現：顧客說「出貨 6 天」、資料是「下單 0 天前」，Agent 卻判定「已符合延遲」 → A3 加規則 10
+- 本機資料庫是空的 → `migrate` ＋ `seed_demo --with-tickets`
+
+## A3 — 退款申請接上 Risk Gate ✅
+
+- `request_refund`（`myapp/agent_tools.py`）：Agent 唯一會寫資料的工具，只能「提出申請」
+  - 建立 SupportTicket（category / requested_action = refund，message 標明「[客服 Agent 代顧客提出]」＋顧客原話，已遮個資）
+  - 接上既有的 `run_triage_workflow` → `assess_human_requirement` 判定 refund 一律要人工 → 人工審核頁面
+  - 冪等：同訂單已有 open / in_progress 的退款工單就不再建立
+  - 交易：建立工單與 Triage／Risk Gate 包在 `transaction.atomic()`
+  - 稽核：`AgentResult.write_actions`，`ask_agent` 最後列出「這次 Agent 寫入的資料」
+- 為什麼接上原本的 Risk Gate：規則只有一份，不管從表單或 Agent 進來結果都一樣
+- 提示詞規則 10：顧客說的事實以工具資料為準；規則 11：明確要求退款才申請，回覆不得承諾金額或時間
+- 決策：顧客明確要求就直接建立申請（不先確認），因為誤建只會多一張工單、不會動到錢。改決定的條件：每週抽查 Agent 建的工單，誤建超過一成，或做了多輪對話
+- 決策變更：原本打算 A3 改用內建 Function Calling；因退款申請只需 1 個參數（原因用顧客原話），且同時改兩件事難除錯，延後到出現 2 個以上參數的工具時
 
 ---
 

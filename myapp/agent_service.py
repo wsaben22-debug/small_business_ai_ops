@@ -62,11 +62,21 @@ class AgentStep(BaseModel):
 
 @dataclass
 class Tool:
-    """Agent 可以用的一個工具：名稱、說明（給 AI 看）、真正執行的函式。"""
+    """
+    Agent 可以用的一個工具：名稱、說明（給 AI 看）、真正執行的函式。
+
+    writes：這個工具會不會「新增或修改資料」（A3）。
+        只讀的工具查錯了頂多答錯；會寫資料的工具要特別小心，
+        所以 Agent 會把它們另外記下來，指令最後會列出「這次建立了什麼」。
+    needs_question：執行時要不要附上「顧客的原始問題」（已遮個資）。
+        退款申請要把顧客原話存進工單給專人看，不能用 AI 改寫過的版本。
+    """
 
     name: str
     description: str
     run: callable
+    writes: bool = False
+    needs_question: bool = False
 
 
 def rag_tool(rag_service):
@@ -118,6 +128,12 @@ def build_agent_prompt(question, tools, history, max_steps):
         "8. 整理回覆時，只能用工具結果裡有的資訊，不要自己補充。",
         # A2：查訂單、查工單需要編號，顧客沒給就問，不要猜
         "9. 需要訂單或工單編號，但顧客沒有提供時，用 final_answer 請顧客提供，不要自己猜編號。",
+        # A2 練習抓到：顧客說「出貨 6 天」，工具查到「下單 0 天前」，Agent 卻直接判定「已符合延遲」
+        "10. 顧客說的事實（天數、金額、狀態）要以工具查到的資料為準。兩者不一致、或資料不足以確認時，"
+        "不要替公司下結論，只說明規定，並表示會轉交專人確認。",
+        # A3：會動到錢的事，Agent 只能「提出申請」，由 Risk Gate 和專人決定
+        "11. 顧客明確要求退款時，才用 request_refund 提出申請。你不能核准退款，"
+        "回覆時只能說「已為您提出申請，由專人審核」，不能說會退、何時退、退多少。",
         "",
         f"顧客問題：{question}",
     ]
@@ -170,6 +186,9 @@ class AgentResult:
     reason: str = ""
     steps: list = field(default_factory=list)
 
+    # 這次用了哪些「會寫資料」的工具（A3）。指令最後會列出來，人才知道 Agent 做了什麼
+    write_actions: list = field(default_factory=list)
+
     @property
     def tool_calls(self):
         return [s for s in self.steps if s.action != FINAL_ANSWER]
@@ -191,6 +210,7 @@ class CustomerServiceAgent:
     def handle(self, question):
         safe_question = sanitize_ticket_message(question)
         history = []
+        self.write_log = []
 
         for _ in range(self.max_steps):
             prompt = build_agent_prompt(safe_question, self.tools.values(), history, self.max_steps)
@@ -210,8 +230,13 @@ class CustomerServiceAgent:
                 # AI 寫了不存在的工具：不執行，告訴它有哪些工具，讓它下一步改正
                 record.observation = f"沒有叫做 {record.action} 的工具。可以用的：{'、'.join(self.tools)}"
                 continue
+            if tool.writes:
+                self.write_log.append(record)
             try:
-                record.observation = tool.run(record.action_input)
+                if tool.needs_question:
+                    record.observation = tool.run(record.action_input, question=safe_question)
+                else:
+                    record.observation = tool.run(record.action_input)
             except RerankUnavailable:
                 record.observation = "工具暫時無法使用（Gemini 太忙）。"
 
@@ -224,28 +249,33 @@ class CustomerServiceAgent:
         promises = find_promises(answer)
         if promises:
             return self._to_human(question, history, f"回答護欄：出現承諾的說法 {'、'.join(promises)}")
-        return AgentResult(question=question, answer=answer, handed_to_human=False, steps=history)
+        return AgentResult(
+            question=question, answer=answer, handed_to_human=False, steps=history,
+            write_actions=list(self.write_log),
+        )
 
     def _to_human(self, question, history, reason):
         return AgentResult(
             question=question, answer=REFUSAL_MESSAGE, handed_to_human=True, reason=reason, steps=history,
+            write_actions=list(self.write_log),
         )
 
 
 def build_agent(use_rerank=True, max_steps=DEFAULT_MAX_STEPS):
     """
-    組出客服 Agent，有 3 個工具：
-        search_policy     查政策（RAG，A1）
-        get_order_status  查訂單（資料庫，A2）
-        get_ticket_status 查工單（資料庫，A2）
-    3 個都是「只讀」：只查不改。會改資料的動作在 A3 加，而且要人核准。
+    組出客服 Agent，有 4 個工具：
+        search_policy     查政策（RAG，A1）           只讀
+        get_order_status  查訂單（資料庫，A2）         只讀
+        get_ticket_status 查工單（資料庫，A2）         只讀
+        request_refund    提出退款申請（A3）           會寫資料：建立工單，交給 Risk Gate 和專人
+    Agent 沒有「真的退款」的工具。退款一定由人在「人工審核」頁面決定。
     """
 
-    from .agent_tools import ORDER_TOOL, TICKET_TOOL
+    from .agent_tools import ORDER_TOOL, REFUND_REQUEST_TOOL, TICKET_TOOL
     from .answer_service import build_rag_service
 
     rag_service = build_rag_service(use_rerank=use_rerank)
-    tools = [rag_tool(rag_service), ORDER_TOOL, TICKET_TOOL]
+    tools = [rag_tool(rag_service), ORDER_TOOL, TICKET_TOOL, REFUND_REQUEST_TOOL]
     agent = CustomerServiceAgent(tools, GeminiAgentModel(), max_steps=max_steps)
     agent.rag_service = rag_service
     return agent

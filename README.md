@@ -83,8 +83,10 @@ Gemini 只根據這 3 塊寫回答，並標出引用
                           │    search_policy     查政策（上面整條 RAG）
                           │    get_order_status  查訂單（資料庫，只讀）
                           │    get_ticket_status 查工單（資料庫，只讀）
+                          │    request_refund    提出退款申請 → 建立工單 → Triage → Risk Gate → 專人審核
                           └─ 可以回答了 → 回答護欄 → 回覆
 邊界：最多 4 步（超過轉人工）、只能用清單上的工具、最後回答一樣過護欄
+Agent 不能核准或執行退款，只能提出申請；退款一律由 Risk Gate 轉人工審核
 ```
 
 ## Key Features
@@ -178,7 +180,9 @@ AI 呼叫失敗也會保留紀錄，讓人工審核流程可以繼續運作。
 - 整條 RAG 包成工具 `search_policy`
 - 查訂單 `get_order_status`、查工單 `get_ticket_status`（`myapp/agent_tools.py`）：只讀、先檢查編號格式、不回傳姓名／電話／Email／地址
 - 程式設下的邊界：步數上限 4、工具白名單、最後回答過護欄
-- 規劃中：會動到錢的動作接上 Risk Gate 人工核准、Agent 評估、安全（身分驗證、提示詞注入、無限迴圈）
+- 提出退款申請 `request_refund`：Agent 唯一會寫資料的工具。建立退款工單（標明由 Agent 代顧客提出、內容為顧客原話），接上既有的 Triage 與 Risk Gate，一律轉人工審核；同一訂單已有處理中的退款申請時不重複建立（冪等），建立工單與 Risk Gate 在同一個資料庫交易中
+- 提示詞規則：顧客說的事實以工具資料為準，對不上就不下結論；回覆不得承諾退款金額或時間
+- 規劃中：Agent 評估、安全（身分驗證、提示詞注入、工具錯誤處理）
 
 ## Technology Stack
 
@@ -209,7 +213,7 @@ AI 呼叫失敗也會保留紀錄，讓人工審核流程可以繼續運作。
 | V3 Lite | Gemini AI Assist、Human-in-the-Loop | Core Implemented |
 | Finalization | Demo Data、E2E Verification、Documentation | In Progress |
 | V4 | RAG 客服政策問答：搜尋、拒答、引用、護欄、評估 | Completed（2026-12） |
-| V5 | 客服 Agent：工具呼叫、人工核准、Agent 評估、安全 | In Progress（A1、A2 完成） |
+| V5 | 客服 Agent：工具呼叫、人工核准、Agent 評估、安全 | In Progress（A1–A3 完成） |
 
 ## Demo Data & Workflow
 
@@ -304,7 +308,7 @@ python manage.py ask_agent "耳機壞了要怎麼處理？退款多久會到？"
 
 截至 2026-12-11：
 
-- Django Full Test Suite：**221 / 221 PASS**（2026-10-22 為 84；新增的測試涵蓋 RAG 與 Agent，以假的 AI 取代 Gemini，不需要網路）
+- Django Full Test Suite：**228 / 228 PASS**（2026-10-22 為 84；新增的測試涵蓋 RAG 與 Agent，以假的 AI 取代 Gemini，不需要網路）
 - Django System Check：**0 issues**
 - 完成 Decision / Risk Gate 一對一資料驗證
 - 完成 Auto Handle 與 Human Review 核心 E2E 驗證
@@ -333,10 +337,11 @@ python manage.py ask_agent "耳機壞了要怎麼處理？退款多久會到？"
 - 忠實度檢查只在評估時執行，不是每個回答都檢查。
 - Gemini 免費額度常遇到 429／503，評估指令可能需要分次執行（已審核的題目有快取）。
 - 客服 Agent 的查訂單工具目前沒有驗證「問的人是不是訂購人」，因此工具只回傳狀態、日期、商品，不回個資；身分驗證留到 A5。
-- 客服 Agent 尚未接上 Risk Gate，目前所有工具都是只讀。
+- 客服 Agent 目前是單輪對話：顧客說要退款就直接建立申請，不會先確認；每週抽查誤建率，超過一成就改成先確認。
+- 工具遇到資料庫錯誤時，Agent 會直接中斷，尚未改為轉交人工（A5）。
 
 ## Project Status
 
-V3 Lite 核心功能已完成。V4 RAG 客服政策問答已完成，並有完整評估數字；V5 客服 Agent 進行中（A1 Agent 迴圈與 RAG 工具、A2 查訂單／查工單工具已完成）。
+V3 Lite 核心功能已完成。V4 RAG 客服政策問答已完成，並有完整評估數字；V5 客服 Agent 進行中（A1 Agent 迴圈與 RAG 工具、A2 查訂單／查工單工具、A3 退款申請接上 Risk Gate 人工審核已完成）。
 
 本專案重點在於展示如何將業務規則、API、資料庫、Workflow、自動化與 AI Assist 整合為一套具備風險控制及可追溯性的營運系統。
