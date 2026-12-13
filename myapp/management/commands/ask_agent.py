@@ -41,6 +41,11 @@ class Command(BaseCommand):
         rerank = getattr(agent.rag_service, "rerank_search", None)
         if rerank and rerank.fallback_queries:
             self.stdout.write(self.style.WARNING("注意：重新排序失敗（Gemini 太忙），RAG 改用混合搜尋的順序"))
+        # A3：會寫資料的工具做了什麼，一定要讓人看到
+        if result.write_actions:
+            self.stdout.write(self.style.WARNING("這次 Agent 寫入的資料："))
+            for step in result.write_actions:
+                self.stdout.write(f"  {step.action}「{step.action_input}」→ {step.observation}")
         if result.handed_to_human:
             self.stdout.write(self.style.WARNING(f"【交給人工】{result.reason}"))
         self.stdout.write(f"回答：{result.answer}")

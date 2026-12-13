@@ -5,7 +5,15 @@ Agent 查訂單、查工單工具（PDF A2）的測試。用測試資料庫，�
 from django.test import TestCase
 
 from .agent_service import FINAL_ANSWER, AgentStep, CustomerServiceAgent
-from .agent_tools import ORDER_TOOL, TICKET_TOOL, clean_order_number, get_order_status, get_ticket_status
+from .agent_tools import (
+    ORDER_TOOL,
+    REFUND_REQUEST_TOOL,
+    TICKET_TOOL,
+    clean_order_number,
+    get_order_status,
+    get_ticket_status,
+    request_refund,
+)
 from .models import Customer, Order, OrderItem, Product, SupportTicket
 from .test_agent_service import ScriptedModel, fake_tool
 from .triage_service import run_triage_workflow
@@ -89,3 +97,70 @@ class ToolDataTests(TestCase):
         # 3 個工具都要寫進提示詞，AI 才知道可以選
         for name in ["search_policy", "get_order_status", "get_ticket_status"]:
             self.assertIn(f"- {name}：", model.prompts[0])
+
+
+class RefundRequestTests(TestCase):
+    """A3：提出退款申請。Agent 只能申請，Risk Gate 一定轉給專人。"""
+
+    def setUp(self):
+        self.customer = Customer.objects.create(name="王小明", phone="0912345678", email="ming@example.com")
+        self.order = Order.objects.create(
+            customer=self.customer, shipping_address="台北市", status="delivered", order_number="DEMO-O016",
+        )
+        product = Product.objects.create(name="藍牙耳機", stock=5, price=1200, product_code="P-EAR")
+        OrderItem.objects.create(order=self.order, product=product, quantity=1, unit_price=1200)
+
+    def test_creates_ticket_and_routes_to_human_review(self):
+        from .models import TriageRiskGateRecord
+
+        result = request_refund("DEMO-O016", question="耳機壞了，我要退款")
+        self.assertIn("轉交專人審核", result)
+        ticket = SupportTicket.objects.get(order=self.order)
+        self.assertEqual(ticket.requested_action, "refund")
+        self.assertIn("耳機壞了，我要退款", ticket.message)
+        gate = TriageRiskGateRecord.objects.get(decision__ticket=ticket)
+        self.assertEqual(gate.route, "human_review")
+
+    def test_second_request_does_not_create_duplicate(self):
+        request_refund("DEMO-O016", question="退款")
+        result = request_refund("DEMO-O016", question="退款，拜託快一點")
+        self.assertIn("沒有重複建立", result)
+        self.assertEqual(SupportTicket.objects.filter(order=self.order).count(), 1)
+
+    def test_unknown_or_missing_order_creates_nothing(self):
+        self.assertIn("查不到訂單", request_refund("DEMO-O999"))
+        self.assertIn("請向顧客詢問訂單編號", request_refund(""))
+        self.assertEqual(SupportTicket.objects.count(), 0)
+
+    def test_cancelled_order_creates_nothing(self):
+        self.order.status = "cancelled"
+        self.order.save()
+        self.assertIn("已取消", request_refund("DEMO-O016"))
+        self.assertEqual(SupportTicket.objects.count(), 0)
+
+    def test_result_never_promises_refund(self):
+        from .guardrail_service import find_promises
+
+        self.assertEqual(find_promises(request_refund("DEMO-O016", question="退款")), [])
+
+    def test_agent_passes_original_question_and_records_write(self):
+        model = ScriptedModel([
+            AgentStep(thought="顧客要退款", action="request_refund", action_input="DEMO-O016"),
+            AgentStep(thought="回覆", action=FINAL_ANSWER, action_input="已為您提出申請，由專人審核。"),
+        ])
+        agent = CustomerServiceAgent([fake_tool(), ORDER_TOOL, REFUND_REQUEST_TOOL], model)
+        result = agent.handle("DEMO-O016 耳機壞了我要退款，電話 0912-345-678")
+        self.assertEqual(len(result.write_actions), 1)
+        self.assertIn("工單", result.write_actions[0].observation)
+        message = SupportTicket.objects.get(order=self.order).message
+        # 存進工單的是顧客原話，而且電話已經遮掉
+        self.assertIn("耳機壞了我要退款", message)
+        self.assertNotIn("0912", message)
+
+    def test_read_only_tools_are_not_recorded_as_writes(self):
+        model = ScriptedModel([
+            AgentStep(thought="查", action="get_order_status", action_input="DEMO-O016"),
+            AgentStep(thought="回覆", action=FINAL_ANSWER, action_input="已送達。"),
+        ])
+        result = CustomerServiceAgent([ORDER_TOOL, REFUND_REQUEST_TOOL], model).handle("DEMO-O016 到了嗎")
+        self.assertEqual(result.write_actions, [])

@@ -17,6 +17,14 @@ Agent 第二步：讓 Agent 查訂單、查工單（PDF A2）。
     4. 錯誤也要用白話回給 AI：「查不到這張訂單」比程式當掉好，
        AI 看到後可以請顧客確認編號。
 
+A3 加上第一個「會寫資料」的工具：request_refund（提出退款申請）
+    Agent 不能退款，只能「提出申請」：
+        1. 建立一張退款工單（顧客原話放進工單，給專人看）
+        2. 交給專案原本的 Triage → Risk Gate
+           退款 requested_action=refund → 規則一定判定「需要人工」→ 進入人工審核
+        3. 專人在「人工審核」頁面決定怎麼處理
+    比喻：櫃台人員可以幫你「填退款申請單、交給主管」，但不能自己打開收銀機退錢。
+
 已知的風險（A5 處理）：
     目前只要知道訂單編號就查得到，沒有確認「問的人是不是訂購人」。
     所以工具「不回個資」很重要：就算有人亂猜編號，也只看得到狀態。
@@ -106,4 +114,67 @@ TICKET_TOOL = Tool(
         "輸入：工單編號（數字），例如 12。"
     ),
     run=get_ticket_status,
+)
+
+
+def request_refund(order_number, question=""):
+    """
+    替顧客提出退款申請：建立工單 → 跑原本的 Triage 和 Risk Gate → 回報結果。
+
+    這個工具「會寫資料」，所以多了 3 道檢查：
+        - 訂單要存在、不能是已取消
+        - 同一張訂單已經有處理中的退款申請 → 不重複建立（重複執行也只會有一張：冪等 Idempotent）
+        - 建立工單和 Triage 放在同一個交易（transaction）裡：中間出錯就整個取消，不會留下一半的資料
+    """
+
+    from django.db import transaction
+
+    from .models import Order, SupportTicket
+    from .triage_service import run_triage_workflow
+
+    number = clean_order_number(order_number)
+    if not number or not ORDER_NUMBER_PATTERN.match(number):
+        return "需要有效的訂單編號才能提出退款申請。請向顧客詢問訂單編號，不要自己猜。"
+
+    order = Order.objects.filter(order_number=number).first()
+    if order is None:
+        return f"查不到訂單 {number}，沒有建立申請。請顧客確認訂單編號。"
+    if order.status == "cancelled":
+        return f"訂單 {number} 已取消，沒有建立退款申請。請轉交專人確認。"
+
+    existing = SupportTicket.objects.filter(
+        order=order, requested_action="refund", status__in=["open", "in_progress"],
+    ).first()
+    if existing is not None:
+        return f"訂單 {number} 已經有處理中的退款申請（工單 {existing.pk}），沒有重複建立。由專人審核中。"
+
+    with transaction.atomic():
+        ticket = SupportTicket.objects.create(
+            customer=order.customer,
+            order=order,
+            category="refund",
+            requested_action="refund",
+            message=f"[客服 Agent 代顧客提出] {question}".strip(),
+            status="open",
+        )
+        decision, route, reason = run_triage_workflow(ticket, "created")
+
+    if route == "human_review":
+        return (
+            f"已建立退款申請（工單 {ticket.pk}），Risk Gate 判定：轉交專人審核。"
+            "是否退款、金額和時間都由專人決定，不能向顧客承諾。"
+        )
+    # 照目前的規則，退款一定要人工；走到這裡代表規則被改過，要讓人知道
+    return f"已建立退款申請（工單 {ticket.pk}），但 Risk Gate 結果是「{route}」，請通知專人確認規則。"
+
+
+REFUND_REQUEST_TOOL = Tool(
+    name="request_refund",
+    description=(
+        "替顧客「提出」退款申請，交給專人審核（你不能核准退款）。"
+        "只有顧客明確要求退款時才用。輸入：訂單編號，例如 DEMO-O016。"
+    ),
+    run=request_refund,
+    writes=True,
+    needs_question=True,
 )
