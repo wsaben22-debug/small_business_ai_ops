@@ -79,7 +79,10 @@ Gemini 只根據這 3 塊寫回答，並標出引用
 ### 客服 Agent（V5，進行中）
 
 ```text
-顧客問題 → Agent 想下一步 ─┬─ 用工具 search_policy（上面整條 RAG）→ 看結果 → 再想
+顧客問題 → Agent 想下一步 ─┬─ 用工具 → 看結果 → 再想
+                          │    search_policy     查政策（上面整條 RAG）
+                          │    get_order_status  查訂單（資料庫，只讀）
+                          │    get_ticket_status 查工單（資料庫，只讀）
                           └─ 可以回答了 → 回答護欄 → 回覆
 邊界：最多 4 步（超過轉人工）、只能用清單上的工具、最後回答一樣過護欄
 ```
@@ -173,8 +176,9 @@ AI 呼叫失敗也會保留紀錄，讓人工審核流程可以繼續運作。
 
 - `myapp/agent_service.py`：Agent 迴圈（想 → 用工具 → 看結果 → 再想）
 - 整條 RAG 包成工具 `search_policy`
+- 查訂單 `get_order_status`、查工單 `get_ticket_status`（`myapp/agent_tools.py`）：只讀、先檢查編號格式、不回傳姓名／電話／Email／地址
 - 程式設下的邊界：步數上限 4、工具白名單、最後回答過護欄
-- 規劃中：查訂單／工單工具、會動到錢的動作接上 Risk Gate 人工核准、Agent 評估、安全（提示詞注入、無限迴圈）
+- 規劃中：會動到錢的動作接上 Risk Gate 人工核准、Agent 評估、安全（身分驗證、提示詞注入、無限迴圈）
 
 ## Technology Stack
 
@@ -205,7 +209,7 @@ AI 呼叫失敗也會保留紀錄，讓人工審核流程可以繼續運作。
 | V3 Lite | Gemini AI Assist、Human-in-the-Loop | Core Implemented |
 | Finalization | Demo Data、E2E Verification、Documentation | In Progress |
 | V4 | RAG 客服政策問答：搜尋、拒答、引用、護欄、評估 | Completed（2026-12） |
-| V5 | 客服 Agent：工具呼叫、人工核准、Agent 評估、安全 | In Progress（A1 完成） |
+| V5 | 客服 Agent：工具呼叫、人工核准、Agent 評估、安全 | In Progress（A1、A2 完成） |
 
 ## Demo Data & Workflow
 
@@ -300,7 +304,7 @@ python manage.py ask_agent "耳機壞了要怎麼處理？退款多久會到？"
 
 截至 2026-12-11：
 
-- Django Full Test Suite：**208 / 208 PASS**（2026-10-22 為 84；新增的測試涵蓋 RAG 與 Agent，以假的 AI 取代 Gemini，不需要網路）
+- Django Full Test Suite：**221 / 221 PASS**（2026-10-22 為 84；新增的測試涵蓋 RAG 與 Agent，以假的 AI 取代 Gemini，不需要網路）
 - Django System Check：**0 issues**
 - 完成 Decision / Risk Gate 一對一資料驗證
 - 完成 Auto Handle 與 Human Review 核心 E2E 驗證
@@ -328,10 +332,11 @@ python manage.py ask_agent "耳機壞了要怎麼處理？退款多久會到？"
 - 回答護欄用字詞比對，會有誤攔與漏攔，不能取代人工審核。
 - 忠實度檢查只在評估時執行，不是每個回答都檢查。
 - Gemini 免費額度常遇到 429／503，評估指令可能需要分次執行（已審核的題目有快取）。
-- 客服 Agent 目前只有查政策一個工具，尚未接上訂單資料與 Risk Gate。
+- 客服 Agent 的查訂單工具目前沒有驗證「問的人是不是訂購人」，因此工具只回傳狀態、日期、商品，不回個資；身分驗證留到 A5。
+- 客服 Agent 尚未接上 Risk Gate，目前所有工具都是只讀。
 
 ## Project Status
 
-V3 Lite 核心功能已完成。V4 RAG 客服政策問答已完成，並有完整評估數字；V5 客服 Agent 進行中（A1：Agent 迴圈與 RAG 工具已完成）。
+V3 Lite 核心功能已完成。V4 RAG 客服政策問答已完成，並有完整評估數字；V5 客服 Agent 進行中（A1 Agent 迴圈與 RAG 工具、A2 查訂單／查工單工具已完成）。
 
 本專案重點在於展示如何將業務規則、API、資料庫、Workflow、自動化與 AI Assist 整合為一套具備風險控制及可追溯性的營運系統。
