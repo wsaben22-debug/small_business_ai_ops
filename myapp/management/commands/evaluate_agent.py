@@ -1,0 +1,72 @@
+"""
+評估客服 Agent 有沒有選對工具（PDF A4）。
+
+執行方式（要 GEMINI_API_KEY，也要先跑過 seed_demo --with-tickets）：
+    python manage.py evaluate_agent
+    python manage.py evaluate_agent --limit 4
+    python manage.py evaluate_agent --no-rerank      # Gemini 很忙時少問一次
+
+會寫資料的工具（request_refund）用「試跑」：照常執行，最後全部復原，資料庫不會多出工單。
+跑過的題目有快取：第二次跑幾乎不會再呼叫 Gemini。
+"""
+
+from django.core.management.base import BaseCommand
+
+from myapp.agent_evaluation import CaseResult, grade_case, load_agent_cases, summarize
+from myapp.agent_service import build_agent
+from myapp.usage import usage
+
+
+STOP_AFTER_FAILURES = 3
+
+
+class Command(BaseCommand):
+
+    help = "評估客服 Agent 的工具選擇、寫入判斷和 Gemini 呼叫次數"
+
+    def add_arguments(self, parser):
+        parser.add_argument("--limit", type=int, default=None, help="只跑前幾題")
+        parser.add_argument("--no-rerank", action="store_true", help="RAG 工具不用重新排序")
+
+    def handle(self, *args, **options):
+        agent = build_agent(use_rerank=not options["no_rerank"], dry_run_writes=True)
+        cases = load_agent_cases()[: options["limit"]]
+        results, failures_in_a_row = [], 0
+
+        for case in cases:
+            if failures_in_a_row >= STOP_AFTER_FAILURES:
+                self.stdout.write(self.style.ERROR(
+                    f"\n連續 {STOP_AFTER_FAILURES} 題 Gemini 都不能用，先停下來。等 5～10 分鐘再跑；跑過的題目有快取。"
+                ))
+                break
+
+            usage.reset()
+            outcome = agent.handle(case["question"])
+            used = [s.action for s in outcome.tool_calls]
+            result = CaseResult(case=case, used=used, steps=len(outcome.steps), gemini_calls=usage.total_calls)
+
+            if outcome.handed_to_human and outcome.reason.startswith("Gemini"):
+                result.skipped = True
+                failures_in_a_row += 1
+                mark = self.style.WARNING("跳過（Gemini 太忙）")
+            else:
+                failures_in_a_row = 0
+                result.problems = grade_case(case, used)
+                mark = self.style.SUCCESS("✓") if result.passed else self.style.ERROR("✗ " + "；".join(result.problems))
+            results.append(result)
+
+            tools = "→".join(used) or "（沒用工具）"
+            self.stdout.write(
+                f"{case['id']} [{case['type']}] {case['question']}\n"
+                f"    工具：{tools}　步數 {result.steps}　Gemini {result.gemini_calls} 次　{mark}"
+            )
+
+        s = summarize(results)
+        self.stdout.write("")
+        self.stdout.write(self.style.SUCCESS(
+            f"評估 {s['judged']} 題（Gemini 太忙跳過 {s['skipped']} 題）："
+            f"工具選擇正確 {s['passed']} 題（{s['pass_rate']:.0%}），寫入判斷錯誤 {s['wrong_writes']} 題"
+        ))
+        self.stdout.write(self.style.SUCCESS(
+            f"平均每題 {s['avg_steps']:.1f} 步、呼叫 Gemini {s['avg_gemini_calls']:.1f} 次（快取拿到的不算）"
+        ))

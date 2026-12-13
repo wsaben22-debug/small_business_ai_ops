@@ -150,6 +150,7 @@ class GeminiAgentModel(GeminiCaller):
     """請 Gemini 決定下一步，結果存快取（同樣的題目和紀錄，不會問第二次）。"""
 
     schema = AgentStep
+    usage_label = "Agent 決定"
 
     def __init__(self, cache=None, **kwargs):
         super().__init__(
@@ -261,7 +262,28 @@ class CustomerServiceAgent:
         )
 
 
-def build_agent(use_rerank=True, max_steps=DEFAULT_MAX_STEPS):
+def dry_run(tool):
+    """
+    把「會寫資料」的工具變成「試跑」版本（PDF A4）：真的執行一次，最後整個復原。
+
+    評估時要讓 Agent 照平常一樣做決定、看到一樣的工具結果，
+    但不能因為跑評估，就在資料庫多出十幾張退款工單。
+    做法：把工具放進資料庫交易（transaction），執行完後「全部取消」。
+    比喻：消防演習。照真的流程走一遍，但沒有真的起火。
+    """
+
+    from django.db import transaction
+
+    def run(*args, **kwargs):
+        with transaction.atomic():
+            result = tool.run(*args, **kwargs)
+            transaction.set_rollback(True)
+        return result
+
+    return Tool(tool.name, tool.description, run, writes=tool.writes, needs_question=tool.needs_question)
+
+
+def build_agent(use_rerank=True, max_steps=DEFAULT_MAX_STEPS, dry_run_writes=False):
     """
     組出客服 Agent，有 4 個工具：
         search_policy     查政策（RAG，A1）           只讀
@@ -276,6 +298,8 @@ def build_agent(use_rerank=True, max_steps=DEFAULT_MAX_STEPS):
 
     rag_service = build_rag_service(use_rerank=use_rerank)
     tools = [rag_tool(rag_service), ORDER_TOOL, TICKET_TOOL, REFUND_REQUEST_TOOL]
+    if dry_run_writes:
+        tools = [dry_run(t) if t.writes else t for t in tools]
     agent = CustomerServiceAgent(tools, GeminiAgentModel(), max_steps=max_steps)
     agent.rag_service = rag_service
     return agent

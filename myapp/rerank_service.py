@@ -25,11 +25,13 @@ from pydantic import BaseModel
 
 from .embedding_service import EmbeddingCache
 from .retrieval_service import SearchResult
+from .usage import usage
 
 
 # 依序嘗試的模型：第一個太忙或不存在，就換下一個。
 # 想自己指定，可在 .env 加一行：GEMINI_RERANK_MODELS=模型A,模型B
-DEFAULT_RERANK_MODELS = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-2.5-flash"]
+# gemini-2.5-flash 已停用（A3 練習時每次都回 404，白白多問一次），PDF A4 拿掉
+DEFAULT_RERANK_MODELS = ["gemini-3.5-flash-lite", "gemini-3.5-flash"]
 
 
 class RerankUnavailable(Exception):
@@ -98,6 +100,8 @@ class GeminiCaller:
     """
 
     schema = None
+    # 記錄呼叫次數時的用途名稱（PDF A4），子類別改成自己的名稱
+    usage_label = "Gemini"
 
     def __init__(self, models=None, cache=None, retries=2, wait_seconds=5, timeout_seconds=30,
                  rate_limit_wait=60):
@@ -162,8 +166,11 @@ class GeminiCaller:
                 continue
             for attempt in range(1, self.retries + 1):
                 try:
-                    return self.ask_model(prompt, model)
+                    result = self.ask_model(prompt, model)
+                    usage.record(self.usage_label, ok=True)
+                    return result
                 except Exception as exc:
+                    usage.record(self.usage_label, ok=False)
                     code = getattr(exc, "code", None)
                     # 我們這邊設的逾時（timeout_seconds）到了：錯誤沒有代碼，當成 504 一樣處理
                     if code is None and "timeout" in type(exc).__name__.lower():
@@ -193,6 +200,7 @@ class GeminiReranker(GeminiCaller):
     """用 Gemini 替候選重新排名次，結果存快取，同樣的問題和候選不會問第二次。"""
 
     schema = RerankOutput
+    usage_label = "重新排序"
 
     def ask_model(self, prompt, model):
         return super().ask_model(prompt, model).ranking

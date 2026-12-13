@@ -92,6 +92,7 @@ class GeminiJudge(GeminiCaller):
     """用 Gemini 檢查忠實度，結果存快取。"""
 
     schema = JudgeOutput
+    usage_label = "忠實度審核"
 
     def __init__(self, cache=None, **kwargs):
         super().__init__(
