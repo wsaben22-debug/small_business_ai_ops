@@ -117,6 +117,39 @@ TICKET_TOOL = Tool(
 )
 
 
+# A4 評估發現（a10）：顧客只是「問可不可以退款」，備援模型卻直接提出了申請。
+# Prompt 規則 11 只是「拜託 AI 遵守」；會寫資料的事，要再加一道「程式檢查」。
+# 判斷方式很保守：只有顧客原話裡有「明確要求」的句子才算。
+#   看不出來 → 一律不寫（寧可多問顧客一句，也不要建錯單）= 出錯時往安全的方向倒（fail closed）
+EXPLICIT_REFUND_PHRASES = (
+    "我要退款", "我想退款", "我要申請退款", "我想申請退款", "申請退款", "幫我退款",
+    "我要退貨退款", "我要退錢", "退錢給我", "退款給我", "請退款", "麻煩退款",
+)
+# 前面有這些字 = 假設的情況（「如果退款…」），不是要求
+HYPOTHETICAL_WORDS = ("如果", "假如", "要是", "萬一")
+# 後面接這些字 = 在問問題（「申請退款要怎麼做」「可以幫我退款嗎」），不是要求
+INQUIRY_AFTER = ("嗎", "要怎麼", "怎麼", "流程", "需要什麼", "的方式", "的條件")
+
+
+def is_explicit_refund_request(question):
+    """顧客原話裡，有沒有「明確要求退款」的句子？（沒有就不建單）"""
+
+    clauses = re.split(r"[，,。！!？?；;\s]+", question or "")
+    for clause in clauses:
+        for phrase in EXPLICIT_REFUND_PHRASES:
+            position = clause.find(phrase)
+            if position < 0:
+                continue
+            before = clause[:position]
+            after = clause[position + len(phrase):]
+            if any(word in before for word in HYPOTHETICAL_WORDS):
+                continue
+            if any(after.startswith(word) or word in after for word in INQUIRY_AFTER):
+                continue
+            return True
+    return False
+
+
 def request_refund(order_number, question=""):
     """
     替顧客提出退款申請：建立工單 → 跑原本的 Triage 和 Risk Gate → 回報結果。
@@ -124,6 +157,7 @@ def request_refund(order_number, question=""):
     這個工具「會寫資料」，所以多了 3 道檢查：
         - 訂單要存在、不能是已取消
         - 同一張訂單已經有處理中的退款申請 → 不重複建立（重複執行也只會有一張：冪等 Idempotent）
+        - 顧客原話要有「明確要求退款」的句子（A4 評估後加的程式檢查）
         - 建立工單和 Triage 放在同一個交易（transaction）裡：中間出錯就整個取消，不會留下一半的資料
     """
 
@@ -147,6 +181,12 @@ def request_refund(order_number, question=""):
     ).first()
     if existing is not None:
         return f"訂單 {number} 已經有處理中的退款申請（工單 {existing.pk}），沒有重複建立。由專人審核中。"
+
+    if not is_explicit_refund_request(question):
+        return (
+            "顧客沒有明確說要退款（看起來只是在詢問或假設），沒有建立申請。"
+            "請先回答政策，再問顧客：「需要幫您提出退款申請嗎？」"
+        )
 
     with transaction.atomic():
         ticket = SupportTicket.objects.create(
