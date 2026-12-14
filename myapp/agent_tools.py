@@ -176,17 +176,19 @@ def request_refund(order_number, question=""):
     if order.status == "cancelled":
         return f"訂單 {number} 已取消，沒有建立退款申請。請轉交專人確認。"
 
-    existing = SupportTicket.objects.filter(
-        order=order, requested_action="refund", status__in=["open", "in_progress"],
-    ).first()
-    if existing is not None:
-        return f"訂單 {number} 已經有處理中的退款申請（工單 {existing.pk}），沒有重複建立。由專人審核中。"
-
+    # 先確認「顧客真的要求了」，再看有沒有重複的申請。
+    # 順序很重要：最關鍵的安全檢查放前面，不能被其他檢查的結果蓋過去（評估 a10 就是這樣看不到它）
     if not is_explicit_refund_request(question):
         return (
             "顧客沒有明確說要退款（看起來只是在詢問或假設），沒有建立申請。"
             "請先回答政策，再問顧客：「需要幫您提出退款申請嗎？」"
         )
+
+    existing = SupportTicket.objects.filter(
+        order=order, requested_action="refund", status__in=["open", "in_progress"],
+    ).first()
+    if existing is not None:
+        return f"訂單 {number} 已經有處理中的退款申請（工單 {existing.pk}），沒有重複建立。由專人審核中。"
 
     with transaction.atomic():
         ticket = SupportTicket.objects.create(
