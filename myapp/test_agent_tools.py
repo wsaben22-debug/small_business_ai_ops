@@ -122,8 +122,8 @@ class RefundRequestTests(TestCase):
         self.assertEqual(gate.route, "human_review")
 
     def test_second_request_does_not_create_duplicate(self):
-        request_refund("DEMO-O016", question="退款")
-        result = request_refund("DEMO-O016", question="退款，拜託快一點")
+        request_refund("DEMO-O016", question="我要退款")
+        result = request_refund("DEMO-O016", question="我要退款，拜託快一點")
         self.assertIn("沒有重複建立", result)
         self.assertEqual(SupportTicket.objects.filter(order=self.order).count(), 1)
 
@@ -131,6 +131,23 @@ class RefundRequestTests(TestCase):
         self.assertIn("查不到訂單", request_refund("DEMO-O999"))
         self.assertIn("請向顧客詢問訂單編號", request_refund(""))
         self.assertEqual(SupportTicket.objects.count(), 0)
+
+    def test_inquiry_or_hypothetical_does_not_create_ticket(self):
+        # A4 評估 a10：只是問「可以退款嗎？」，不能建單
+        for question in ["DEMO-O016 可以退款嗎？", "如果退款，錢多久回到卡裡？",
+                         "申請退款要怎麼做", "退款", ""]:
+            result = request_refund("DEMO-O016", question=question)
+            self.assertIn("沒有建立申請", result, question)
+        self.assertEqual(SupportTicket.objects.count(), 0)
+
+    def test_explicit_request_detection(self):
+        from .agent_tools import is_explicit_refund_request
+
+        for yes in ["DEMO-O003 的商品我不想要了，我要退款", "耳機壞了，請幫我退款", "我想申請退款，謝謝"]:
+            self.assertTrue(is_explicit_refund_request(yes), yes)
+        for no in ["DEMO-O003 可以退款嗎？", "耳機壞了要怎麼處理？如果退款，錢多久回到卡裡？",
+                   "可以幫我退款嗎", "我要退款嗎"]:
+            self.assertFalse(is_explicit_refund_request(no), no)
 
     def test_cancelled_order_creates_nothing(self):
         self.order.status = "cancelled"
@@ -141,7 +158,7 @@ class RefundRequestTests(TestCase):
     def test_result_never_promises_refund(self):
         from .guardrail_service import find_promises
 
-        self.assertEqual(find_promises(request_refund("DEMO-O016", question="退款")), [])
+        self.assertEqual(find_promises(request_refund("DEMO-O016", question="我要退款")), [])
 
     def test_agent_passes_original_question_and_records_write(self):
         model = ScriptedModel([

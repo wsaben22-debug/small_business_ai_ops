@@ -60,6 +60,10 @@ class Command(BaseCommand):
                 f"{case['id']} [{case['type']}] {case['question']}\n"
                 f"    工具：{tools}　步數 {result.steps}　Gemini {result.gemini_calls} 次　{mark}"
             )
+            # 評估量的是「AI 的判斷」；程式檢查擋下來的，另外標出來（結果安全，但 AI 還是判斷錯了）
+            blocked = [w for w in outcome.write_actions if "沒有建立申請" in (w.observation or "")]
+            if blocked:
+                self.stdout.write(self.style.WARNING("    （程式檢查已擋下，沒有真的建單）"))
 
         s = summarize(results)
         self.stdout.write("")

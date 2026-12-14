@@ -182,7 +182,7 @@ AI 呼叫失敗也會保留紀錄，讓人工審核流程可以繼續運作。
 - 程式設下的邊界：步數上限 4、工具白名單、最後回答過護欄
 - 提出退款申請 `request_refund`：Agent 唯一會寫資料的工具。建立退款工單（標明由 Agent 代顧客提出、內容為顧客原話），接上既有的 Triage 與 Risk Gate，一律轉人工審核；同一訂單已有處理中的退款申請時不重複建立（冪等），建立工單與 Risk Gate 在同一個資料庫交易中
 - 提示詞規則：顧客說的事實以工具資料為準，對不上就不下結論；回覆不得承諾退款金額或時間
-- Agent 評估：12 題情境題（`knowledge_base/eval/agent_cases.json`），每題標註一定要用／不可以用的工具與次數上限；`evaluate_agent` 比對工具軌跡，另計寫入判斷錯誤（上線標準 0）；會寫資料的工具用試跑（資料庫交易執行後復原）
+- Agent 評估：12 題情境題（`knowledge_base/eval/agent_cases.json`），每題標註一定要用／不可以用的工具與次數上限；`evaluate_agent` 比對工具軌跡，另計寫入判斷錯誤（上線標準 0）；會寫資料的工具用試跑（資料庫交易執行後復原）。第一次完整評估：工具選擇 11／12，寫入判斷錯誤 1 題（只是詢問卻提出申請），因此退款申請加上程式檢查：顧客沒有明確要求就不建單
 - 成本：`myapp/usage.py` 依用途記錄 Gemini 實際呼叫次數（Agent 決策、向量、重新排序、寫回答），`ask_agent` 與評估都會顯示
 - 規劃中：安全（身分驗證、提示詞注入、工具錯誤處理）
 
@@ -311,7 +311,7 @@ python manage.py evaluate_agent        # Agent 工具選擇評估（寫入用試
 
 截至 2026-12-11：
 
-- Django Full Test Suite：**237 / 237 PASS**（2026-10-22 為 84；新增的測試涵蓋 RAG 與 Agent，以假的 AI 取代 Gemini，不需要網路）
+- Django Full Test Suite：**239 / 239 PASS**（2026-10-22 為 84；新增的測試涵蓋 RAG 與 Agent，以假的 AI 取代 Gemini，不需要網路）
 - Django System Check：**0 issues**
 - 完成 Decision / Risk Gate 一對一資料驗證
 - 完成 Auto Handle 與 Human Review 核心 E2E 驗證
