@@ -140,6 +140,12 @@ class RefundRequestTests(TestCase):
             self.assertIn("沒有建立申請", result, question)
         self.assertEqual(SupportTicket.objects.count(), 0)
 
+    def test_inquiry_is_blocked_even_when_a_refund_ticket_exists(self):
+        # 已經有退款工單時，「可以退款嗎？」也要被程式檢查擋下，而不是只回「已經有申請」
+        request_refund("DEMO-O016", question="我要退款")
+        result = request_refund("DEMO-O016", question="DEMO-O016 可以退款嗎？")
+        self.assertIn("沒有建立申請", result)
+
     def test_explicit_request_detection(self):
         from .agent_tools import is_explicit_refund_request
 
