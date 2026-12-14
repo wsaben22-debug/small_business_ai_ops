@@ -51,7 +51,7 @@ class Command(BaseCommand):
                 mark = self.style.WARNING("跳過（Gemini 太忙）")
             else:
                 failures_in_a_row = 0
-                result.problems = grade_case(case, used)
+                result.problems = grade_case(case, used, outcome.handed_to_human)
                 mark = self.style.SUCCESS("✓") if result.passed else self.style.ERROR("✗ " + "；".join(result.problems))
             results.append(result)
 

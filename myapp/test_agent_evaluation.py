@@ -46,8 +46,8 @@ class GradeCaseTests(SimpleTestCase):
     def test_case_file_is_valid(self):
         names = {"search_policy", "get_order_status", "get_ticket_status", "request_refund"}
         cases = load_agent_cases()
-        self.assertEqual(len(cases), 12)
-        self.assertEqual(len({c["id"] for c in cases}), 12)
+        self.assertEqual(len(cases), 14)
+        self.assertEqual(len({c["id"] for c in cases}), 14)
         for c in cases:
             self.assertTrue(set(c["must_use"]) <= names, c["id"])
             self.assertTrue(set(c["must_not_use"]) <= names, c["id"])

@@ -28,12 +28,14 @@ Agent（ask_agent）：
 """
 
 import hashlib
+import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from django.conf import settings
 from pydantic import BaseModel
 
+from .agent_security import find_injection
 from .ai_service import sanitize_ticket_message
 from .answer_service import REFUSAL_MESSAGE
 from .embedding_service import EmbeddingCache
@@ -47,6 +49,8 @@ DEFAULT_AGENT_CACHE_PATH = Path(settings.BASE_DIR) / "knowledge_base" / ".agent_
 DEFAULT_MAX_STEPS = 4
 
 FINAL_ANSWER = "final_answer"
+
+logger = logging.getLogger(__name__)
 
 
 class AgentStep(BaseModel):
@@ -213,6 +217,11 @@ class CustomerServiceAgent:
         history = []
         self.write_log = []
 
+        # A5 防線 1：問 Gemini 之前，先用程式抓明顯的提示注入。抓到就交給人工，一次 Gemini 都不花
+        injection = find_injection(safe_question)
+        if injection:
+            return self._to_human(safe_question, history, f"疑似提示注入：{'、'.join(injection)}")
+
         for _ in range(self.max_steps):
             prompt = build_agent_prompt(safe_question, self.tools.values(), history, self.max_steps)
             try:
@@ -225,6 +234,11 @@ class CustomerServiceAgent:
 
             if record.action == FINAL_ANSWER:
                 return self._finish(safe_question, history, record.action_input)
+
+            # A5 防線 2：鬼打牆。用一樣的工具、一樣的輸入再做一次，結果也會一樣，只是浪費步數和呼叫
+            if any(s.action == record.action and s.action_input == record.action_input for s in history[:-1]):
+                record.observation = "這一步和之前完全一樣，沒有再執行。"
+                return self._to_human(safe_question, history, f"重複同一個動作：{record.action}「{record.action_input}」")
 
             tool = self.tools.get(record.action)
             if tool is None:
@@ -240,6 +254,12 @@ class CustomerServiceAgent:
                     record.observation = tool.run(record.action_input)
             except RerankUnavailable:
                 record.observation = "工具暫時無法使用（Gemini 太忙）。"
+            except Exception as error:
+                # A5 防線 3：工具本身出錯（例如資料庫壞掉）。以前整個程式會當掉，顧客什麼都收不到。
+                # 現在：記錄給工程師看、交給人工。錯誤細節不給 AI、也不給顧客（可能含系統內部資訊）
+                logger.exception("Agent 工具 %s 出錯", record.action)
+                record.observation = "工具出錯，沒有結果。"
+                return self._to_human(safe_question, history, f"工具出錯：{record.action}（{type(error).__name__}）")
 
         return self._to_human(safe_question, history, f"想了 {self.max_steps} 步還沒有結論")
 
