@@ -98,14 +98,21 @@ class GeminiEmbedder:
         if missing:
             from google.genai import types
 
-            response = self.client().models.embed_content(
-                model=self.model,
-                contents=missing,
-                config=types.EmbedContentConfig(
-                    task_type=task_type,
-                    output_dimensionality=self.dimensions,
-                ),
-            )
+            from .usage import usage
+
+            try:
+                response = self.client().models.embed_content(
+                    model=self.model,
+                    contents=missing,
+                    config=types.EmbedContentConfig(
+                        task_type=task_type,
+                        output_dimensionality=self.dimensions,
+                    ),
+                )
+            except Exception:
+                usage.record("向量", ok=False)
+                raise
+            usage.record("向量", ok=True)
             for text, embedding in zip(missing, response.embeddings):
                 key = EmbeddingCache.make_key(self.model, self.dimensions, task_type, text)
                 self.cache.set(key, [round(v, 6) for v in embedding.values])

@@ -579,7 +579,7 @@ V5 讓 AI 決定「要不要查、查什麼、查幾次」，但會動到錢的�
 | A1 | Agent 迴圈；RAG 包成工具 `search_policy`；步數上限、工具白名單、回答護欄 | ✅ PR #20 |
 | A2 | 工具呼叫：查訂單、查工單；工具安全設計 | ✅ |
 | A3 | 人工核准：退款申請接上 Risk Gate | ✅ |
-| A4 | Agent 評估：有沒有選對工具、該查卻沒查 | 待做 |
+| A4 | Agent 評估：工具選擇、寫入判斷、Gemini 呼叫次數 | ✅ |
 | A5 | 出錯與安全：無限迴圈、工具用錯、提示詞注入 | 待做 |
 
 ## A1 — Agent 迴圈 ✅
@@ -616,6 +616,17 @@ V5 讓 AI 決定「要不要查、查什麼、查幾次」，但會動到錢的�
 - 提示詞規則 10：顧客說的事實以工具資料為準；規則 11：明確要求退款才申請，回覆不得承諾金額或時間
 - 決策：顧客明確要求就直接建立申請（不先確認），因為誤建只會多一張工單、不會動到錢。改決定的條件：每週抽查 Agent 建的工單，誤建超過一成，或做了多輪對話
 - 決策變更：原本打算 A3 改用內建 Function Calling；因退款申請只需 1 個參數（原因用顧客原話），且同時改兩件事難除錯，延後到出現 2 個以上參數的工具時
+- 練習結果（2026-12-13）：建立工單 41 並轉人工 ✓；再跑一次不重複 ✓；「可以退款嗎」不建立 ✓；DEMO-O016 那題 Gemini 全部失敗、交給人工
+
+## A4 — Agent 評估與成本 ✅
+
+- 考卷 `knowledge_base/eval/agent_cases.json`：12 題，每題對應一條規則；成對出題（「我要退款」vs「可以退款嗎」）；練習抓到的錯變成考題（a07）
+- `myapp/agent_evaluation.py`：`grade_case` 比對 must_use / must_not_use / max_tool_calls；寫入判斷錯誤另外計算
+- `evaluate_agent`：寫入工具用試跑（`dry_run`：transaction 內執行後 `set_rollback(True)`），資料庫不會多出工單；Gemini 連續失敗 3 題就停
+- `myapp/usage.py`：依用途記錄 Gemini 實際呼叫與失敗次數（快取不算）；`ask_agent` 也會印出
+- 拿掉已停用的 `gemini-2.5-flash`（每次都 404）
+- 上線標準：寫入判斷錯誤 0；工具選擇正確至少 11／12；跳過的題目要補跑
+- 讀報告：每個 ✗ 先看想法，分清楚 Agent 錯還是考題錯；一次改一處，全部重考
 
 ---
 
@@ -674,6 +685,6 @@ V0 → V1 → V2 → V2.0.1 → V3 Lite → V4 RAG → V5 Agent → Deployment
 - Workflow Architecture
 - Human-in-the-Loop
 - RAG：Chunking、Embedding、BM25、Hybrid Search、Rerank、拒答門檻、引用、護欄、忠實度
-- Agent：Agent 迴圈、Tool Calling、步數上限、工具白名單
+- Agent：Agent 迴圈、Tool Calling、步數上限、工具白名單、Human-in-the-loop、冪等／交易／稽核、軌跡評估、試跑、成本計數
 
 目前仍以完成專案及成果發表為優先，不因個別基礎概念尚未完全理解而停止開發。

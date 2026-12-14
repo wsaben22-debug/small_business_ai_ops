@@ -106,6 +106,7 @@ class GeminiAnswerer(GeminiCaller):
     """請 Gemini 照 AnswerOutput 的格式寫回答，結果存快取。"""
 
     schema = AnswerOutput
+    usage_label = "寫回答"
 
     def __init__(self, cache=None, **kwargs):
         super().__init__(

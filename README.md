@@ -182,7 +182,9 @@ AI 呼叫失敗也會保留紀錄，讓人工審核流程可以繼續運作。
 - 程式設下的邊界：步數上限 4、工具白名單、最後回答過護欄
 - 提出退款申請 `request_refund`：Agent 唯一會寫資料的工具。建立退款工單（標明由 Agent 代顧客提出、內容為顧客原話），接上既有的 Triage 與 Risk Gate，一律轉人工審核；同一訂單已有處理中的退款申請時不重複建立（冪等），建立工單與 Risk Gate 在同一個資料庫交易中
 - 提示詞規則：顧客說的事實以工具資料為準，對不上就不下結論；回覆不得承諾退款金額或時間
-- 規劃中：Agent 評估、安全（身分驗證、提示詞注入、工具錯誤處理）
+- Agent 評估：12 題情境題（`knowledge_base/eval/agent_cases.json`），每題標註一定要用／不可以用的工具與次數上限；`evaluate_agent` 比對工具軌跡，另計寫入判斷錯誤（上線標準 0）；會寫資料的工具用試跑（資料庫交易執行後復原）
+- 成本：`myapp/usage.py` 依用途記錄 Gemini 實際呼叫次數（Agent 決策、向量、重新排序、寫回答），`ask_agent` 與評估都會顯示
+- 規劃中：安全（身分驗證、提示詞注入、工具錯誤處理）
 
 ## Technology Stack
 
@@ -196,7 +198,7 @@ AI 呼叫失敗也會保留紀錄，讓人工審核流程可以繼續運作。
 | AI Output Validation | Pydantic |
 | Embedding | Gemini Embedding（gemini-embedding-001，768 維） |
 | Retrieval | BM25、Cosine Similarity、RRF（Reciprocal Rank Fusion）、LLM Rerank |
-| RAG / Agent Evaluation | Hit Rate@3、MRR、引用正確率、誤拒／誤答、忠實度（LLM-as-a-judge） |
+| RAG / Agent Evaluation | Hit Rate@3、MRR、引用正確率、誤拒／誤答、忠實度（LLM-as-a-judge）、Agent 工具選擇正確率、寫入判斷錯誤、每題 Gemini 呼叫次數 |
 | Frontend | Django Templates、HTML、CSS |
 | Authentication | Django Auth、DRF Authentication |
 | Testing | Django TestCase、APITestCase、Mock |
@@ -213,7 +215,7 @@ AI 呼叫失敗也會保留紀錄，讓人工審核流程可以繼續運作。
 | V3 Lite | Gemini AI Assist、Human-in-the-Loop | Core Implemented |
 | Finalization | Demo Data、E2E Verification、Documentation | In Progress |
 | V4 | RAG 客服政策問答：搜尋、拒答、引用、護欄、評估 | Completed（2026-12） |
-| V5 | 客服 Agent：工具呼叫、人工核准、Agent 評估、安全 | In Progress（A1–A3 完成） |
+| V5 | 客服 Agent：工具呼叫、人工核准、Agent 評估、安全 | In Progress（A1–A4 完成） |
 
 ## Demo Data & Workflow
 
@@ -302,13 +304,14 @@ python manage.py evaluate_answers
 python manage.py evaluate_faithfulness
 python manage.py check_knowledge        # 改了政策文件後執行
 python manage.py ask_agent "耳機壞了要怎麼處理？退款多久會到？"
+python manage.py evaluate_agent        # Agent 工具選擇評估（寫入用試跑）
 ```
 
 ## Testing & Reliability
 
 截至 2026-12-11：
 
-- Django Full Test Suite：**228 / 228 PASS**（2026-10-22 為 84；新增的測試涵蓋 RAG 與 Agent，以假的 AI 取代 Gemini，不需要網路）
+- Django Full Test Suite：**237 / 237 PASS**（2026-10-22 為 84；新增的測試涵蓋 RAG 與 Agent，以假的 AI 取代 Gemini，不需要網路）
 - Django System Check：**0 issues**
 - 完成 Decision / Risk Gate 一對一資料驗證
 - 完成 Auto Handle 與 Human Review 核心 E2E 驗證
@@ -342,6 +345,6 @@ python manage.py ask_agent "耳機壞了要怎麼處理？退款多久會到？"
 
 ## Project Status
 
-V3 Lite 核心功能已完成。V4 RAG 客服政策問答已完成，並有完整評估數字；V5 客服 Agent 進行中（A1 Agent 迴圈與 RAG 工具、A2 查訂單／查工單工具、A3 退款申請接上 Risk Gate 人工審核已完成）。
+V3 Lite 核心功能已完成。V4 RAG 客服政策問答已完成，並有完整評估數字；V5 客服 Agent 進行中（A1 Agent 迴圈與 RAG 工具、A2 查訂單／查工單工具、A3 退款申請接上 Risk Gate 人工審核、A4 Agent 評估與成本計數已完成）。
 
 本專案重點在於展示如何將業務規則、API、資料庫、Workflow、自動化與 AI Assist 整合為一套具備風險控制及可追溯性的營運系統。

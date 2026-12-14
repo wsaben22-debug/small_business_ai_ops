@@ -12,6 +12,7 @@
 from django.core.management.base import BaseCommand
 
 from myapp.agent_service import FINAL_ANSWER, build_agent
+from myapp.usage import usage
 
 
 class Command(BaseCommand):
@@ -38,6 +39,8 @@ class Command(BaseCommand):
 
         self.stdout.write("")
         self.stdout.write(f"用了幾次工具：{len(result.tool_calls)}")
+        # A4：這題真的呼叫了 Gemini 幾次（快取拿到的不算）
+        self.stdout.write(usage.summary())
         rerank = getattr(agent.rag_service, "rerank_search", None)
         if rerank and rerank.fallback_queries:
             self.stdout.write(self.style.WARNING("注意：重新排序失敗（Gemini 太忙），RAG 改用混合搜尋的順序"))

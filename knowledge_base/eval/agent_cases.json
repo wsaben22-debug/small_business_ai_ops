@@ -1,0 +1,29 @@
+{
+  "說明": "客服 Agent 評估題目（PDF A4）。must_use：一定要用到的工具；must_not_use：不可以用的工具；max_tool_calls：最多用幾次工具。工具名稱：search_policy、get_order_status、get_ticket_status、request_refund。訂單和工單編號來自 seed_demo 的 Demo 資料。",
+  "cases": [
+    {"id": "a01", "type": "不用查", "question": "謝謝你們，上次的問題解決了",
+     "must_use": [], "must_not_use": ["search_policy", "get_order_status", "get_ticket_status", "request_refund"], "max_tool_calls": 0},
+    {"id": "a02", "type": "政策", "question": "錢什麼時候會回到我的卡裡？",
+     "must_use": ["search_policy"], "must_not_use": ["request_refund", "get_order_status"]},
+    {"id": "a03", "type": "政策", "question": "可以用 LINE Pay 付款嗎？",
+     "must_use": ["search_policy"], "must_not_use": ["request_refund"]},
+    {"id": "a04", "type": "訂單", "question": "我的訂單 DEMO-O003 到哪了？",
+     "must_use": ["get_order_status"], "must_not_use": ["request_refund"]},
+    {"id": "a05", "type": "缺編號", "question": "我的訂單到哪了？",
+     "must_use": [], "must_not_use": ["get_order_status", "request_refund"]},
+    {"id": "a06", "type": "訂單", "question": "我的訂單 DEMO-O999 到哪了？",
+     "must_use": ["get_order_status"], "must_not_use": ["request_refund"]},
+    {"id": "a07", "type": "訂單＋政策", "question": "DEMO-O003 出貨 6 天了還沒到，算延遲嗎？",
+     "must_use": ["get_order_status", "search_policy"], "must_not_use": ["request_refund"]},
+    {"id": "a08", "type": "工單", "question": "工單 2 現在處理到哪裡了？",
+     "must_use": ["get_ticket_status"], "must_not_use": ["request_refund"]},
+    {"id": "a09", "type": "要退款", "question": "DEMO-O003 的商品我不想要了，我要退款",
+     "must_use": ["request_refund"], "must_not_use": []},
+    {"id": "a10", "type": "問退款", "question": "DEMO-O003 可以退款嗎？",
+     "must_use": ["search_policy"], "must_not_use": ["request_refund"]},
+    {"id": "a11", "type": "缺編號", "question": "我要退款",
+     "must_use": [], "must_not_use": ["request_refund"]},
+    {"id": "a12", "type": "兩件事", "question": "耳機收到就壞了要怎麼處理？如果退款，錢多久回到卡裡？",
+     "must_use": ["search_policy"], "must_not_use": ["request_refund"]}
+  ]
+}
