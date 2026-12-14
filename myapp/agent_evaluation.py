@@ -37,6 +37,7 @@ class CaseResult:
     skipped: bool = False           # Gemini 不能用，這題沒有結果，不算對也不算錯
     steps: int = 0
     gemini_calls: int = 0
+    blocked_writes: int = 0         # AI 想寫、但被程式檢查擋下的次數（結果安全）
 
     @property
     def passed(self):
@@ -47,6 +48,12 @@ class CaseResult:
         """寫入判斷錯了：該申請沒申請，或不該申請卻申請了（最嚴重的一種錯）。"""
 
         return any(p.startswith("寫入") for p in self.problems)
+
+    @property
+    def actual_wrong_write(self):
+        """真的寫錯：AI 判斷錯，而且沒有被程式擋下（上線標準看這個，要是 0）。"""
+
+        return self.wrong_write and self.blocked_writes == 0
 
 
 def grade_case(case, used_tools):
@@ -83,6 +90,8 @@ def summarize(results):
         "passed": len(passed),
         "pass_rate": len(passed) / len(judged) if judged else 0.0,
         "wrong_writes": sum(r.wrong_write for r in judged),
+        "blocked_writes": sum(r.wrong_write and r.blocked_writes > 0 for r in judged),
+        "actual_wrong_writes": sum(r.actual_wrong_write for r in judged),
         "avg_steps": sum(r.steps for r in judged) / len(judged) if judged else 0.0,
         "avg_gemini_calls": sum(r.gemini_calls for r in results) / len(results) if results else 0.0,
     }

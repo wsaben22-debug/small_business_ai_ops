@@ -93,3 +93,12 @@ class DryRunTests(TestCase):
         self.assertIn("轉交專人審核", result)
         self.assertEqual(SupportTicket.objects.count(), 0)
         self.assertTrue(tool.writes)
+
+
+class ActualWrongWriteTests(TestCase):
+    def test_blocked_write_is_not_an_actual_wrong_write(self):
+        blocked = CaseResult(case={}, used=["request_refund"], problems=["寫入：不該提出申請卻提出了"],
+                             steps=4, blocked_writes=1)
+        real = CaseResult(case={}, used=["request_refund"], problems=["寫入：不該提出申請卻提出了"], steps=3)
+        s = summarize([blocked, real])
+        self.assertEqual((s["wrong_writes"], s["blocked_writes"], s["actual_wrong_writes"]), (2, 1, 1))

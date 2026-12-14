@@ -62,6 +62,7 @@ class Command(BaseCommand):
             )
             # 評估量的是「AI 的判斷」；程式檢查擋下來的，另外標出來（結果安全，但 AI 還是判斷錯了）
             blocked = [w for w in outcome.write_actions if "沒有建立申請" in (w.observation or "")]
+            result.blocked_writes = len(blocked)
             if blocked:
                 self.stdout.write(self.style.WARNING("    （程式檢查已擋下，沒有真的建單）"))
 
@@ -71,6 +72,15 @@ class Command(BaseCommand):
             f"評估 {s['judged']} 題（Gemini 太忙跳過 {s['skipped']} 題）："
             f"工具選擇正確 {s['passed']} 題（{s['pass_rate']:.0%}），寫入判斷錯誤 {s['wrong_writes']} 題"
         ))
+        # 上線標準（2026-12-14 決定）：真的寫錯要是 0；AI 判斷錯另外追蹤，超過 2 題就回頭修 prompt 或換模型
+        actual = s["actual_wrong_writes"]
+        style = self.style.SUCCESS if actual == 0 else self.style.ERROR
+        self.stdout.write(style(
+            f"寫入：AI 判斷錯 {s['wrong_writes']} 題（其中被程式擋下 {s['blocked_writes']} 題），"
+            f"真的寫錯 {actual} 題（上線標準：0）"
+        ))
+        if s["wrong_writes"] > 2:
+            self.stdout.write(self.style.WARNING("AI 判斷錯超過 2 題：防線被用得太頻繁，該回頭修 prompt 或換模型"))
         self.stdout.write(self.style.SUCCESS(
             f"平均每題 {s['avg_steps']:.1f} 步、呼叫 Gemini {s['avg_gemini_calls']:.1f} 次（快取拿到的不算）"
         ))
