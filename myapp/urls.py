@@ -50,6 +50,12 @@ urlpatterns = [
       views.run_ticket_ai_assist,
       name="run_ticket_ai_assist",
     ),
+
+    path(
+        "high-risk-review/<int:ticket_id>/agent-draft/",
+        views.run_ticket_agent_draft,
+        name="run_ticket_agent_draft",
+    ),
 ]
 
 urlpatterns += router.urls

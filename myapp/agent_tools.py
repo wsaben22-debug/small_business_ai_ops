@@ -56,7 +56,7 @@ def days_since(moment):
 def get_order_status(order_number):
     """查一張訂單的狀態。只回狀態、日期、商品，不回個資。"""
 
-    from .models import Order, OrderItem
+    from .models import Order, OrderItem, SupportTicket
 
     number = clean_order_number(order_number)
     if not number:
@@ -70,11 +70,17 @@ def get_order_status(order_number):
 
     items = OrderItem.objects.filter(order=order).select_related("product")
     item_text = "、".join(f"{i.product.name} x{i.quantity}" for i in items) or "（沒有商品明細）"
-    return (
+    text = (
         f"訂單 {order.order_number}：狀態「{order.get_status_display()}」；"
         f"下單日期 {order.order_date:%Y-%m-%d}（{days_since(order.order_date)} 天前）；"
         f"商品：{item_text}。"
     )
+    # A6：顧客隔天問「我的退款好了嗎？」時，只記得訂單編號、不記得工單編號。
+    # 所以查訂單時，順便附上這張訂單最新的退款申請進度（少一個工具、少一步、少一次 Gemini）
+    refund = SupportTicket.objects.filter(order=order, requested_action="refund").order_by("-id").first()
+    if refund is not None:
+        text += f"這張訂單有退款申請：{ticket_progress(refund)}。"
+    return text
 
 
 def get_ticket_status(ticket_id):
@@ -90,12 +96,21 @@ def get_ticket_status(ticket_id):
     if ticket is None:
         return f"查不到工單 {text}。請請顧客確認工單編號。"
 
+    return f"{ticket_progress(ticket)}；建立於 {ticket.created_at:%Y-%m-%d}（{days_since(ticket.created_at)} 天前）。"
+
+
+def ticket_progress(ticket):
+    """一張工單的進度（查工單、查訂單時的退款申請都用這個）。只講進度，不講顧客寫的內容。"""
+
     progress = f"工單 {ticket.pk}：{ticket.get_category_display()}，狀態「{ticket.get_status_display()}」"
     decision = ticket.triage_decisions.order_by("-id").first()
     gate = getattr(decision, "risk_gate_record", None) if decision else None
     if gate is not None and gate.route == "human_review":
-        progress += "，已轉交專人審核"
-    return f"{progress}；建立於 {ticket.created_at:%Y-%m-%d}（{days_since(ticket.created_at)} 天前）。"
+        if hasattr(decision, "human_review_record"):
+            progress += "，專人已審核"
+        else:
+            progress += "，已轉交專人審核，等待中"
+    return progress
 
 
 ORDER_TOOL = Tool(

@@ -46,7 +46,8 @@ class Command(BaseCommand):
             self.stdout.write(self.style.WARNING("注意：重新排序失敗（Gemini 太忙），RAG 改用混合搜尋的順序"))
         # A3：會寫資料的工具做了什麼，一定要讓人看到
         if result.write_actions:
-            self.stdout.write(self.style.WARNING("這次 Agent 寫入的資料："))
+            # A5 練習發現：被程式檢查擋下時，其實什麼都沒寫入，標題要寫「嘗試」
+            self.stdout.write(self.style.WARNING("這次 Agent 嘗試寫入（看結果才知道有沒有真的寫入）："))
             for step in result.write_actions:
                 self.stdout.write(f"  {step.action}「{step.action_input}」→ {step.observation}")
         if result.handed_to_human:
