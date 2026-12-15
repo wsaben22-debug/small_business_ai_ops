@@ -351,3 +351,43 @@ class TicketAIAssistRecord(models.Model):
                 name="uniq_ai_pending_decision",
             ),
         ]
+
+class AgentDraftRecord(models.Model):
+    """
+    A6：客服 Agent 幫客服人員草擬的回覆（客服人員助理 Agent Assist）。
+
+    每按一次「Agent 草擬回覆」就存一筆，不覆蓋舊的（和 AI Assist 一樣保留歷史）。
+    存下 Agent 每一步做了什麼，客服人員才看得到草稿「從哪裡來」。
+    草稿不會自動寄給顧客：要不要用、要不要改，由客服人員決定。
+    """
+
+    ticket = models.ForeignKey(
+        SupportTicket,
+        on_delete=models.PROTECT,
+        related_name="agent_drafts",
+    )
+
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="agent_draft_requests",
+    )
+
+    # 交給 Agent 的問題（已遮個資）
+    question = models.TextField()
+
+    answer = models.TextField()
+
+    handed_to_human = models.BooleanField(default=False)
+
+    reason = models.CharField(max_length=200, blank=True)
+
+    # 每一步：想法、工具、輸入、結果
+    steps = models.JSONField(default=list)
+
+    gemini_calls = models.PositiveIntegerField(default=0)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-pk"]

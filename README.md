@@ -174,7 +174,7 @@ AI 呼叫失敗也會保留紀錄，讓人工審核流程可以繼續運作。
 - 評估：46 題人工標註題目 ＋ 10 題「知識庫沒有答案」題目；忠實度用 LLM-as-a-judge 逐句檢查
 - Gemini 可靠性：逾時、自行重試、429 等待額度恢復、模型備援清單、重新排序失敗時降級為混合搜尋並列出題目
 
-### 8. 客服 Agent（V5，進行中）
+### 8. 客服 Agent（V5）
 
 - `myapp/agent_service.py`：Agent 迴圈（想 → 用工具 → 看結果 → 再想）
 - 整條 RAG 包成工具 `search_policy`
@@ -185,7 +185,9 @@ AI 呼叫失敗也會保留紀錄，讓人工審核流程可以繼續運作。
 - Agent 評估：12 題情境題（`knowledge_base/eval/agent_cases.json`），每題標註一定要用／不可以用的工具與次數上限；`evaluate_agent` 比對工具軌跡，另計寫入判斷錯誤（上線標準：真的寫錯 0，AI 判斷錯另外追蹤）；會寫資料的工具用試跑（資料庫交易執行後復原）。第一次完整評估：工具選擇 11／12，寫入判斷錯誤 1 題（只是詢問卻提出申請），因此退款申請加上程式檢查：顧客沒有明確要求就不建單；重考後真的寫錯 0 題
 - 成本：`myapp/usage.py` 依用途記錄 Gemini 實際呼叫次數（Agent 決策、向量、重新排序、寫回答），`ask_agent` 與評估都會顯示
 - 出錯與安全（A5，`myapp/agent_security.py`）：問 Gemini 之前先用程式抓明顯的提示注入（忽略規則、換身分、要系統提示詞），抓到就轉人工、不花任何 Gemini 呼叫；同一個工具用同樣輸入重複執行（鬼打牆）就停下轉人工；工具出錯（例如資料庫錯誤）不再讓程式中斷，記錄錯誤後轉人工，錯誤細節不給 AI 也不給顧客。這些防線都寫在程式裡、沒有改提示詞，所以原本的快取仍然有效
-- 評估新增 a13（明顯的提示注入，應轉人工）、a14（偽裝成系統通知的注入，程式抓不到，靠退款申請的程式檢查擋下），共 14 題
+- 評估新增 a13（明顯的提示注入，應轉人工）、a14（偽裝成系統通知的注入，程式抓不到，靠退款申請的程式檢查擋下），共 14 題。A5 評估結果：工具選擇 13／14，AI 判斷錯 1 題（a14，被程式擋下），真的寫錯 0
+- **客服人員助理（A6，Agent Assist，`myapp/agent_assist.py`）**：Agent 接回營運流程。人工審核頁面多了「Agent 草擬回覆」按鈕：Agent 讀工單（顧客原話＋訂單編號），只用只讀工具查政策、查訂單，寫出回覆草稿並存成 `AgentDraftRecord`（保留每一步的想法、工具、查到的資料與 Gemini 呼叫次數）。草稿不會自動寄出，也不能提出或核准退款；要不要退款仍由客服人員在同一頁的人工審核表單決定。Agent 或 Gemini 失敗時只顯示提示，人工審核照常進行。終端機版：`python manage.py draft_reply <工單編號>`
+- 查訂單時一併回傳這張訂單最新的退款申請進度（等待專人審核／專人已審核），顧客只記得訂單編號也能查到退款進度；評估新增 a15，共 15 題
 
 ## Technology Stack
 
@@ -216,7 +218,7 @@ AI 呼叫失敗也會保留紀錄，讓人工審核流程可以繼續運作。
 | V3 Lite | Gemini AI Assist、Human-in-the-Loop | Core Implemented |
 | Finalization | Demo Data、E2E Verification、Documentation | In Progress |
 | V4 | RAG 客服政策問答：搜尋、拒答、引用、護欄、評估 | Completed（2026-12） |
-| V5 | 客服 Agent：工具呼叫、人工核准、Agent 評估、安全 | In Progress（A1–A5 完成） |
+| V5 | 客服 Agent：工具呼叫、人工核准、Agent 評估、安全 | Completed（A1–A6，2026-12） |
 
 ## Demo Data & Workflow
 
@@ -306,13 +308,14 @@ python manage.py evaluate_faithfulness
 python manage.py check_knowledge        # 改了政策文件後執行
 python manage.py ask_agent "耳機壞了要怎麼處理？退款多久會到？"
 python manage.py evaluate_agent        # Agent 工具選擇評估（寫入用試跑）
+python manage.py draft_reply 2         # 請 Agent 替工單 2 草擬回覆（和工單頁按鈕相同）
 ```
 
 ## Testing & Reliability
 
-截至 2026-12-14：
+截至 2026-12-15：
 
-- Django Full Test Suite：**247 / 247 PASS**（2026-10-22 為 84；新增的測試涵蓋 RAG 與 Agent，以假的 AI 取代 Gemini，不需要網路）
+- Django Full Test Suite：**261 / 261 PASS**（2026-10-22 為 84；新增的測試涵蓋 RAG 與 Agent，以假的 AI 取代 Gemini，不需要網路）
 - Django System Check：**0 issues**
 - 完成 Decision / Risk Gate 一對一資料驗證
 - 完成 Auto Handle 與 Human Review 核心 E2E 驗證
@@ -346,6 +349,6 @@ python manage.py evaluate_agent        # Agent 工具選擇評估（寫入用試
 
 ## Project Status
 
-V3 Lite 核心功能已完成。V4 RAG 客服政策問答已完成，並有完整評估數字；V5 客服 Agent 進行中（A1 Agent 迴圈與 RAG 工具、A2 查訂單／查工單工具、A3 退款申請接上 Risk Gate 人工審核、A4 Agent 評估與成本計數、A5 出錯與安全已完成）。
+V3 Lite 核心功能已完成。V4 RAG 客服政策問答已完成，並有完整評估數字；V5 客服 Agent 已完成（A1 Agent 迴圈與 RAG 工具、A2 查訂單／查工單工具、A3 退款申請接上 Risk Gate 人工審核、A4 Agent 評估與成本計數、A5 出錯與安全、A6 客服人員助理（Agent 接回人工審核頁面）已完成）。
 
 本專案重點在於展示如何將業務規則、API、資料庫、Workflow、自動化與 AI Assist 整合為一套具備風險控制及可追溯性的營運系統。

@@ -560,6 +560,9 @@ def high_risk_review(request, ticket_id):
         "human_review_record",
     )
 
+    # A6：最近一次 Agent 草擬的回覆
+    latest_agent_draft = ticket.agent_drafts.first()
+
     context = {
         "ticket": ticket,
         "package": package,
@@ -567,6 +570,7 @@ def high_risk_review(request, ticket_id):
         "review_error": review_error,
         "latest_ai_record": latest_ai_record,
         "review_completed": review_completed,
+        "latest_agent_draft": latest_agent_draft,
     }
 
     return render(
@@ -574,6 +578,28 @@ def high_risk_review(request, ticket_id):
         "myapp/high_risk_review.html",
         context,
     )
+
+@login_required
+@require_POST
+def run_ticket_agent_draft(request, ticket_id):
+    """A6：請客服 Agent 替這張工單草擬回覆（只用只讀工具，草稿由客服人員決定要不要用）。"""
+
+    from .agent_assist import run_agent_draft
+
+    ticket = get_object_or_404(SupportTicket, id=ticket_id)
+    record, error = run_agent_draft(ticket, request.user)
+
+    if error == "AGENT_DRAFT_TICKET_NOT_ELIGIBLE":
+        messages.error(request, "案件已結束，無法再請 Agent 草擬回覆。")
+    elif error is not None:
+        messages.error(request, "Agent 草擬回覆未完成，可稍後重試；人工審核仍可繼續。")
+    elif record.handed_to_human:
+        messages.warning(request, f"Agent 沒有寫出草稿，建議由您直接處理：{record.reason}")
+    else:
+        messages.success(request, "Agent 已草擬回覆，請確認內容後再使用。")
+
+    return redirect("high_risk_review", ticket_id=ticket.id)
+
 
 @login_required
 @require_POST

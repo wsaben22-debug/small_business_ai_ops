@@ -470,6 +470,56 @@
                 </section>
             {% endif %}
 
+            <!-- A6: Agent Assist -->
+            {% if package.route == "human_review" %}
+                <section class="review-section review-section--ai">
+                    <h2>Agent 草擬回覆 <span class="section-tag">客服 Agent</span></h2>
+
+                    <p class="review-note">
+                        Agent 會讀這張工單，自己決定要查政策還是查訂單，再寫出回覆草稿。
+                        它只能「查」，不能提出或核准退款；草稿也不會自動寄出，由您確認後使用。
+                    </p>
+
+                    {% if ticket.status == "open" or ticket.status == "in_progress" %}
+                        <form method="post" action="{% url 'run_ticket_agent_draft' ticket.id %}">
+                            {% csrf_token %}
+                            <button type="submit" class="action-button">Agent 草擬回覆</button>
+                        </form>
+                    {% endif %}
+
+                    {% if latest_agent_draft %}
+                        <div class="detail-card ai-result-card">
+                            <h3>最近一次 Agent 草稿（{{ latest_agent_draft.created_at|date:"Y-m-d H:i" }}，Gemini {{ latest_agent_draft.gemini_calls }} 次）</h3>
+
+                            {% if latest_agent_draft.handed_to_human %}
+                                <p class="review-error">Agent 沒有寫出草稿，建議由您直接處理：{{ latest_agent_draft.reason }}</p>
+                            {% else %}
+                                <h3>回覆草稿</h3>
+                                <p class="ai-reply-draft" id="agent-draft-text">{{ latest_agent_draft.answer|linebreaksbr }}</p>
+                                <button type="button" class="action-button"
+                                        onclick="navigator.clipboard.writeText(document.getElementById('agent-draft-text').innerText); this.innerText='已複製';">
+                                    複製草稿
+                                </button>
+                                <p class="review-note">使用前請確認：草稿裡的每一句，都能在下面的「查到的資料」找到根據。</p>
+                            {% endif %}
+
+                            <h3>Agent 每一步做了什麼</h3>
+                            <ol>
+                                {% for step in latest_agent_draft.steps %}
+                                    <li>
+                                        <strong>{{ step.action }}</strong>{% if step.action_input %}「{{ step.action_input }}」{% endif %}
+                                        <br><span class="review-note">想法：{{ step.thought }}</span>
+                                        {% if step.observation %}<br>查到的資料：{{ step.observation }}{% endif %}
+                                    </li>
+                                {% empty %}
+                                    <li>沒有任何一步（在問 Gemini 之前就停下來了）</li>
+                                {% endfor %}
+                            </ol>
+                        </div>
+                    {% endif %}
+                </section>
+            {% endif %}
+
             <!-- Human Review Form -->
             <section class="review-section review-section--human">
                 <h2>提交人工審核 <span class="section-tag">人工決策</span></h2>
