@@ -188,6 +188,7 @@ AI 呼叫失敗也會保留紀錄，讓人工審核流程可以繼續運作。
 - 評估新增 a13（明顯的提示注入，應轉人工）、a14（偽裝成系統通知的注入，程式抓不到，靠退款申請的程式檢查擋下），共 14 題。A5 評估結果：工具選擇 13／14，AI 判斷錯 1 題（a14，被程式擋下），真的寫錯 0
 - **客服人員助理（A6，Agent Assist，`myapp/agent_assist.py`）**：Agent 接回營運流程。人工審核頁面多了「Agent 草擬回覆」按鈕：Agent 讀工單（顧客原話＋訂單編號），只用只讀工具查政策、查訂單，寫出回覆草稿並存成 `AgentDraftRecord`（保留每一步的想法、工具、查到的資料與 Gemini 呼叫次數）。草稿不會自動寄出，也不能提出或核准退款；要不要退款仍由客服人員在同一頁的人工審核表單決定。Agent 或 Gemini 失敗時只顯示提示，人工審核照常進行。終端機版：`python manage.py draft_reply <工單編號>`
 - 查訂單時一併回傳這張訂單最新的退款申請進度（等待專人審核／專人已審核），顧客只記得訂單編號也能查到退款進度；評估新增 a15，共 15 題
+- 評估用**固定的考試資料**：`evaluate_agent` 開始時在資料庫交易裡建考試專用的訂單和工單（EVAL-O001／EVAL-O002／工單 900001），工具裡的「現在」固定在同一天，考完全部復原。分數不再受練習資料和日期影響，快取也不會每天失效
 
 ## Technology Stack
 
@@ -315,7 +316,7 @@ python manage.py draft_reply 2         # 請 Agent 替工單 2 草擬回覆（�
 
 截至 2026-12-15：
 
-- Django Full Test Suite：**261 / 261 PASS**（2026-10-22 為 84；新增的測試涵蓋 RAG 與 Agent，以假的 AI 取代 Gemini，不需要網路）
+- Django Full Test Suite：**265 / 265 PASS**（2026-10-22 為 84；新增的測試涵蓋 RAG 與 Agent，以假的 AI 取代 Gemini，不需要網路）
 - Django System Check：**0 issues**
 - 完成 Decision / Risk Gate 一對一資料驗證
 - 完成 Auto Handle 與 Human Review 核心 E2E 驗證

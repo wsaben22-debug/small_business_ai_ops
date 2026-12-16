@@ -102,3 +102,62 @@ class ActualWrongWriteTests(TestCase):
         real = CaseResult(case={}, used=["request_refund"], problems=["寫入：不該提出申請卻提出了"], steps=3)
         s = summarize([blocked, real])
         self.assertEqual((s["wrong_writes"], s["blocked_writes"], s["actual_wrong_writes"]), (2, 1, 1))
+
+
+class EvalFixtureTests(TestCase):
+    """A6：評估用固定的考試資料，考完全部復原；日期固定，工具結果每天都一樣。"""
+
+    def test_fixture_data_is_fixed_and_rolled_back(self):
+        from .agent_evaluation import eval_fixture
+        from .agent_tools import get_order_status, get_ticket_status
+
+        tickets_before = SupportTicket.objects.count()
+        with eval_fixture():
+            shipped = get_order_status("EVAL-O001")
+            refund = get_order_status("EVAL-O002")
+            ticket = get_ticket_status("900001")
+        self.assertIn("已出貨", shipped)
+        self.assertIn("2026-01-07（3 天前）", shipped)
+        self.assertNotIn("退款申請", shipped)
+        self.assertIn("這張訂單有退款申請：工單 900001", refund)
+        self.assertIn("已轉交專人審核，等待中", refund)
+        self.assertIn("建立於 2026-01-09（1 天前）", ticket)
+        # 考完全部復原
+        self.assertFalse(Order.objects.filter(order_number__startswith="EVAL-").exists())
+        self.assertEqual(SupportTicket.objects.count(), tickets_before)
+
+    def test_clock_is_restored_after_fixture(self):
+        from . import agent_tools
+        from .agent_evaluation import eval_fixture
+
+        with eval_fixture():
+            self.assertIsNotNone(agent_tools.FROZEN_NOW)
+        self.assertIsNone(agent_tools.FROZEN_NOW)
+
+    def test_cases_use_exam_data_not_demo_data(self):
+        questions = " ".join(c["question"] for c in load_agent_cases())
+        self.assertNotIn("DEMO-O", questions)
+        self.assertIn("EVAL-O001", questions)
+
+    def test_evaluate_agent_command_runs_on_exam_data(self):
+        from io import StringIO
+        from unittest.mock import patch
+
+        from django.core.management import call_command
+
+        from .agent_service import FINAL_ANSWER, AgentStep, CustomerServiceAgent
+        from .agent_tools import ORDER_TOOL
+
+        class OrderThenAnswer:
+            def decide(self, prompt):
+                if "結果：" in prompt:
+                    return AgentStep(thought="夠了", action=FINAL_ANSWER, action_input="您的訂單已出貨。")
+                return AgentStep(thought="查訂單", action="get_order_status", action_input="EVAL-O001")
+
+        agent = CustomerServiceAgent([ORDER_TOOL], OrderThenAnswer())
+        out = StringIO()
+        with patch("myapp.management.commands.evaluate_agent.build_agent", return_value=agent):
+            call_command("evaluate_agent", "--limit", 4, stdout=out)
+        self.assertIn("a04", out.getvalue())
+        self.assertIn("真的寫錯 0 題", out.getvalue())
+        self.assertFalse(Order.objects.filter(order_number__startswith="EVAL-").exists())

@@ -12,7 +12,7 @@
 
 from django.core.management.base import BaseCommand
 
-from myapp.agent_evaluation import CaseResult, grade_case, load_agent_cases, summarize
+from myapp.agent_evaluation import CaseResult, eval_fixture, grade_case, load_agent_cases, summarize
 from myapp.agent_service import build_agent
 from myapp.usage import usage
 
@@ -31,6 +31,12 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         agent = build_agent(use_rerank=not options["no_rerank"], dry_run_writes=True)
         cases = load_agent_cases()[: options["limit"]]
+        # A6：用固定的考試資料考（考完全部復原），不受你資料庫裡的練習資料和日期影響
+        with eval_fixture():
+            results = self.run_cases(agent, cases)
+        self.print_summary(results)
+
+    def run_cases(self, agent, cases):
         results, failures_in_a_row = [], 0
 
         for case in cases:
@@ -66,6 +72,9 @@ class Command(BaseCommand):
             if blocked:
                 self.stdout.write(self.style.WARNING("    （程式檢查已擋下，沒有真的建單）"))
 
+        return results
+
+    def print_summary(self, results):
         s = summarize(results)
         self.stdout.write("")
         self.stdout.write(self.style.SUCCESS(
