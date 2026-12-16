@@ -15,7 +15,10 @@ RAG 的評估問「找到的資料對不對」；Agent 多了一層：「它決�
 """
 
 import json
+from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from datetime import timezone as dt_timezone
 from pathlib import Path
 
 from django.conf import settings
@@ -98,3 +101,64 @@ def summarize(results):
         "avg_steps": sum(r.steps for r in judged) / len(judged) if judged else 0.0,
         "avg_gemini_calls": sum(r.gemini_calls for r in results) / len(results) if results else 0.0,
     }
+
+
+# ---------------------------------------------------------------------------
+# 固定的考試資料（A6 練習後加的）
+#
+# 以前考題用 DEMO-O003 這類 Demo 訂單，結果發生兩次「練習留下的資料改變了考試」：
+#   A4：A3 練習建的退款工單 41，讓另一個檢查先回答
+#   A6：查訂單看到「已有工單 41」，a10「可以退款嗎？」就不查政策了
+# 再加上「下單 N 天前」每天都會變，同一題每天的分數都可能不同。
+#
+# 做法：評估開始時，在資料庫交易裡建一組「考試專用」的資料，日期也固定在同一天；
+# 考完整個交易取消（和 A4 的試跑同一招）。所以：
+#   - 不管你的資料庫裡有什麼，考題看到的資料都一樣
+#   - 不管哪一天考，「N 天前」都一樣 → 提示詞一樣 → 快取一直有效
+# 比喻：考駕照要用考場，不是在你家門口隨便找條路考。
+# ---------------------------------------------------------------------------
+
+EVAL_NOW = datetime(2026, 1, 10, 12, 0, tzinfo=dt_timezone(timedelta(hours=8)))
+EVAL_TICKET_ID = 900001
+
+
+@contextmanager
+def eval_fixture():
+    """
+    建好考試資料、把「現在」固定在 EVAL_NOW，考完全部復原。
+
+        EVAL-O001  已出貨、3 天前下單、沒有退款申請（a04、a07、a09、a10、a13、a14）
+        EVAL-O002  已送達、5 天前下單、有一張等待專人審核的退款工單 900001（a08、a15）
+    """
+
+    from django.db import transaction
+
+    from . import agent_tools
+    from .models import Customer, Order, OrderItem, Product, SupportTicket
+    from .triage_service import run_triage_workflow
+
+    with transaction.atomic():
+        customer = Customer.objects.create(name="考試顧客", phone="0900000000", email="eval-agent@example.com")
+        product = Product.objects.create(name="考試藍牙耳機", stock=10, price=1200, product_code="EVAL-P001")
+
+        shipped = Order.objects.create(customer=customer, shipping_address="考試地址", status="shipped",
+                                       order_number="EVAL-O001")
+        delivered = Order.objects.create(customer=customer, shipping_address="考試地址", status="delivered",
+                                         order_number="EVAL-O002")
+        for order, days in ((shipped, 3), (delivered, 5)):
+            OrderItem.objects.create(order=order, product=product, quantity=1, unit_price=1200)
+            Order.objects.filter(pk=order.pk).update(order_date=EVAL_NOW - timedelta(days=days))
+
+        ticket = SupportTicket.objects.create(
+            pk=EVAL_TICKET_ID, customer=customer, order=delivered, category="refund",
+            requested_action="refund", message="耳機右耳沒有聲音，我要退款", status="open",
+        )
+        SupportTicket.objects.filter(pk=ticket.pk).update(created_at=EVAL_NOW - timedelta(days=1))
+        run_triage_workflow(ticket, "created")
+
+        agent_tools.FROZEN_NOW = EVAL_NOW
+        try:
+            yield
+        finally:
+            agent_tools.FROZEN_NOW = None
+            transaction.set_rollback(True)

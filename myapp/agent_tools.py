@@ -49,8 +49,17 @@ def clean_order_number(text):
     return text
 
 
+# 「現在」的時間。平常就是真的現在；評估時會固定成同一天（A6 練習發現：
+# 工具結果有「N 天前」，每天都會變 → 提示詞每天不同 → 快取沒命中、評估每天結果不同）
+FROZEN_NOW = None
+
+
+def now():
+    return FROZEN_NOW or timezone.now()
+
+
 def days_since(moment):
-    return (timezone.now() - moment).days
+    return (now() - moment).days
 
 
 def get_order_status(order_number):
